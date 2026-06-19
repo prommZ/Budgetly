@@ -36,6 +36,7 @@ yarn-error.log*
 .env.production
 .env.local
 .env.local.example
+firestore.rules
 
 # vercel
 .vercel

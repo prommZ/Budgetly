@@ -31,24 +31,38 @@ Inspired by the clean aesthetics of Notion, Stripe, and Apple design languages, 
   * **Payment Frequency Estimator**: Calculates exact EMI plans over custom payment cycles (Daily, Weekly, Monthly, Quarterly, Yearly).
   * **Payment History Ledger**: Tracks repayment transactions, automatically distributing portions into interest paid off first, then principal.
   * **Expense Syncing**: Automatically posts recorded repayments directly to the `expenses` transaction ledger to sync balances.
-  * **Visual Clearing Progress**: Premium progress charting of `% Cleared` vs `% Outstanding`.
+  * **Visual Clearing Progress**: Premium progress charting of `% Cleared` vs `% Outstanding`
 
-### 5. **Financial Heatmap Calendar**
+### 5. **3D Gullak Vault & Evolving Guardian**
+* **Volumetric 3D Clay Pot**: High-fidelity clay pot visualization using radial gradients, depth shading, gold metallic center bands, and slot highlights.
+* **Interactive Animations**: 
+  - *Deposit*: Multiple gold coins and currency notes swirl in a circular motion directly into the coin slot accompanied by a scale spring bounce and visual sound pop labels ("Clink!", "Chaching!").
+  - *Withdrawal*: Shakes the vault, overlays dynamic progress cracks, and drains red coin/cash particles downwards from the base.
+* **Teddy Bear Guardian HUD**: Evolving SVG avatar representing financial discipline. Evolving through 5 distinct stages (Drooping/Patched, Casual Tee, Scholar Bowtie, Suit-and-Tie Executive, and Golden Crown Sovereign with shield). Dynamically computes HP health indicators, savings age, mood badges, and speech bubble statements.
+* **Smart Vault Contract Lock**: Allows users to lock their savings target until a target date. Emergency bypasses require Firebase authentication credential password verification before unlocking.
+
+### 6. **Offline-First Sync Engine**
+* **Local Transaction Queuing**: Offline status monitor using browser network events automatically redirects transactions to a local write-queue if connectivity is lost.
+* **Auto-Synchronization**: Runs continuous status checks and replays queued write/edit/delete events to Cloud Firestore automatically on internet recovery.
+* **Banner HUD Status Indicator**: Renders dynamic, responsive color-coded slide banners ("Back Online" / "Offline Mode") to alert the user of connectivity state changes.
+
+### 7. **Financial Heatmap Calendar**
 * View monthly transactions on a visual grid.
 * Color-coded day cells: **Pink** (Expenses), **Green** (Incomes), and **Dark Red** (High Expense Days).
 * **Interactive Filters**: Dynamic legend controls that let users filter days by status (*No Data*, *Income Only*, *Expense*, *High Expense*) while dimming and disabling non-matching days.
 * Click any day to open a details drawer listing that day's transaction ledger.
 
-### 6. **Interactive Analytics**
-* Five distinct Recharts visual widgets (PieChart distribution, Trend Area graph, Column charts, etc.).
+### 8. **Interactive Analytics & Trends**
+* Custom timeframe selectors (Weekly, Monthly, Yearly) and category explorer.
+* Multi-series Recharts graphs plotting outstanding borrow balances, repayments, interest accruals, receivables, and combined cash flows.
 * Automated insights panel showing top category spends, peak expense day, average daily spends, and current savings rate.
 
-### 7. **Document Statements & Exports**
+### 9. **Document Statements & Exports**
 * **PDF Statement**: Custom-styled statement layout using `jsPDF`.
 * **Excel Sheet**: Multi-sheet workbook separating Summary, Expenses, and Incomes using `SheetJS`.
 * Optimized CSS print media formatting for paper/printer layouts.
 
-### 8. **PWA Integration**
+### 10. **PWA Integration**
 * Fully installable standalone app.
 * Manifest setup featuring custom theme configuration (`#ff5b8a`) and maskable icons.
 * Service Worker cache-first strategies for fast offline loads of static assets.
@@ -112,25 +126,74 @@ npm run build   # Compiles production-ready bundle
 
 ```
 src/
-├── app/                          # Next.js App Router Pages
-│   ├── (auth)/                   # Authentication Pages
-│   ├── (dashboard)/              # Protected Core App Views
-│   ├── profile-setup/            # Onboarding/Profile setup
-│   ├── error.tsx                 # Global Error Boundary
-│   ├── not-found.tsx             # Custom 404 Page
-│   └── globals.css               # Tailored CSS Design Tokens
-├── components/
-│   ├── ui/                       # Accessible Base-UI wrappers
-│   ├── layout/                   # Sidebar, Topbar, Mobile Drawer
-│   ├── budgets/                  # Budget modal forms & cards
-│   ├── expenses/                 # Expense modal forms & filters
-│   ├── income/                   # Income modal forms & lists
-│   └── calendar/                 # Heatmap Calendar grids
-├── lib/
-│   ├── firebase/                 # Firebase configuration, storage, & auth APIs
-│   ├── validators/               # Zod validation schemas
-│   ├── utils.ts                  # Currency & date formatting helpers
-│   └── report-generator.ts       # jsPDF & SheetJS compiler functions
-├── stores/                       # Zustand UI, Auth, and Notification state
-└── types/                        # Global Type definitions
+├── app/                              # Next.js App Router Pages
+│   ├── (auth)/                       # Authentication Flow
+│   │   ├── layout.tsx                # Auth Route Layout
+│   │   ├── login/                    # Login Screen
+│   │   ├── register/                 # Account Registration
+│   │   └── reset-password/           # Password Reset Request
+│   ├── (dashboard)/                  # Authenticated Portal
+│   │   ├── layout.tsx                # Dashboard Frame (Sidebar, Header)
+│   │   ├── page.tsx                  # Home Dashboard HUD
+│   │   ├── analytics/                # Financial Trend Explorer
+│   │   ├── budgets/                  # Monthly Limits Config
+│   │   ├── calendar/                 # Heatmap Transaction Grid
+│   │   ├── debts/                    # Advanced Borrowings & EMIs
+│   │   ├── expenses/                 # Outflow Transaction Ledger
+│   │   ├── gullak/                   # Interactive Savings Clay Pot
+│   │   ├── income/                   # Inflow Transaction Ledger
+│   │   ├── lending/                  # Money Receivables Tracker
+│   │   ├── notifications/            # App Notification Inbox
+│   │   ├── portfolio/                # Investments & Asset Ledger
+│   │   └── settings/                 # Security & Preferences
+│   ├── profile-setup/                # Onboarding Wizard Page
+│   ├── error.tsx                     # Global Next Error Boundary
+│   ├── not-found.tsx                 # Custom Premium 404 Screen
+│   ├── layout.tsx                    # Core Providers Wrap
+│   ├── globals.css                   # Custom Design Tokens & Typography
+│   └── manifest.ts                   # PWA Manifest Definitions
+├── components/                       # Shared & Dedicated Components
+│   ├── shared/                       # Global UI Blocks
+│   │   ├── page-header.tsx           # Page Header Section Title & Actions
+│   │   ├── empty-state.tsx           # Fallback Empty Lists Indicator
+│   │   └── loading-skeleton.tsx      # Ghost Skeletons loader
+│   ├── layout/                       # Frame Layout Blocks
+│   │   ├── sidebar.tsx               # Desktop Navigation Sidebar
+│   │   ├── topbar.tsx                # Top Search & Action Header
+│   │   └── mobile-drawer.tsx         # Mobile Slide Navigation Drawer
+│   ├── ui/                           # Base UI Primitives (Design System)
+│   │   ├── button.tsx, badge.tsx     # Buttons and Badge components
+│   │   ├── card.tsx, dialog.tsx      # Cards and Form dialog controls
+│   │   ├── select.tsx, popover.tsx   # Premium Select and Popovers
+│   │   ├── tabs.tsx, progress.tsx    # Tabs and progress tracker bars
+│   │   └── ...                       # Textarea, Input, ScrollArea, Sonner
+│   ├── budgets/                      # Budget forms
+│   ├── expenses/                     # Expense logging forms
+│   ├── income/                       # Income logging forms
+│   ├── debts/                        # Borrowing / EMI logging forms
+│   ├── lending/                      # Money lent registration forms
+│   ├── portfolio/                    # Mutual fund & asset forms
+│   ├── network-monitor.tsx           # Live Network Banner component
+│   └── pwa-initializer.tsx           # Standalone installation hooks
+├── lib/                              # Logic Modules & Core Engines
+│   ├── firebase/                     # Firebase Storage & Auth Layer
+│   │   ├── config.ts                 # SDK Initializations
+│   │   ├── firestore.ts              # Document CRUD Wrappers
+│   │   ├── sync-engine.ts            # Network Offline-First sync queue
+│   │   └── sync-queue.ts             # IndexedDB Queue controller
+│   ├── validators/                   # Zod forms validations schemas
+│   ├── constants.ts                  # Category arrays, Icons mapping
+│   ├── pwa.ts                        # Service workers registrations
+│   ├── utils.ts                      # Multi-currency formats & formulas
+│   └── report-generator.ts           # jsPDF & SheetJS data sheets compilers
+├── providers/                        # Global State & Style Providers
+│   ├── auth-provider.tsx             # Active Firebase Session validation
+│   └── theme-provider.tsx            # Light/Dark display context
+├── stores/                           # Zustand client store files
+│   ├── auth-store.ts                 # Active profile state caching
+│   ├── network-store.ts              # Online status indicator state
+│   ├── notification-store.ts         # User notifications center state
+│   └── ui-store.ts                   # Sidebar & layout toggle state
+└── types/                            # Global TypeScript Interfaces
+    └── index.ts                      # Interfaces definition index
 ```

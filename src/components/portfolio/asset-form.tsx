@@ -147,7 +147,7 @@ export function AssetForm({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[480px] glass-card border-border max-h-[90vh] overflow-y-auto pr-6 no-scrollbar">
+      <DialogContent className="sm:max-w-[480px] premium-dropdown border-border max-h-[90vh] overflow-y-auto pr-6 no-scrollbar">
         <DialogHeader>
           <DialogTitle>{assetId ? "Edit Asset" : "Add Asset to Portfolio"}</DialogTitle>
           <DialogDescription>

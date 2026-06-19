@@ -3,12 +3,16 @@
 import { useEffect, useState } from "react";
 import { useAuthStore } from "@/stores/auth-store";
 import { onSnapshotListener } from "@/lib/firebase/firestore";
-import { formatCurrency } from "@/lib/utils";
-import { Expense, Income } from "@/types";
+import { formatCurrency, cn } from "@/lib/utils";
+import { Expense, Income, Debt, Lend, Asset } from "@/types";
 import { EXPENSE_CATEGORIES } from "@/lib/constants";
 import { PageHeader } from "@/components/shared/page-header";
 import { ChartSkeleton } from "@/components/shared/loading-skeleton";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Badge } from "@/components/ui/badge";
+import { Progress } from "@/components/ui/progress";
 import {
   ResponsiveContainer,
   PieChart,
@@ -24,14 +28,36 @@ import {
   BarChart,
   Bar,
 } from "recharts";
-import { format, subMonths, eachMonthOfInterval } from "date-fns";
-import { TrendingDown, PiggyBank, Award, Lightbulb } from "lucide-react";
+import {
+  format,
+  subMonths,
+  eachMonthOfInterval,
+  subWeeks,
+  eachWeekOfInterval,
+  subYears,
+  eachYearOfInterval,
+  endOfWeek,
+  endOfMonth,
+  endOfYear,
+  differenceInDays,
+} from "date-fns";
+import { TrendingDown, PiggyBank, Award, Lightbulb, Handshake, ArrowRightLeft } from "lucide-react";
 
 export default function AnalyticsPage() {
   const { user } = useAuthStore();
   const [loading, setLoading] = useState(true);
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [incomes, setIncomes] = useState<Income[]>([]);
+  const [debts, setDebts] = useState<Debt[]>([]);
+  const [lending, setLending] = useState<Lend[]>([]);
+  const [assets, setAssets] = useState<Asset[]>([]);
+  const [gullakTransactions, setGullakTransactions] = useState<any[]>([]);
+
+  // Filter States
+  const [timeframe, setTimeframe] = useState<"weekly" | "monthly" | "yearly">("monthly");
+  const [activeCategory, setActiveCategory] = useState<
+    "income" | "expense" | "savings" | "debt" | "lending" | "combined" | "net-worth" | "portfolio-growth" | "gullak-growth"
+  >("combined");
 
   // Prevent SSR chart mismatch errors
   const [mounted, setMounted] = useState(false);
@@ -54,8 +80,32 @@ export default function AnalyticsPage() {
     const unsubIncomes = onSnapshotListener(
       user.uid,
       "income",
+      (docs) => setIncomes(docs as Income[])
+    );
+
+    const unsubDebts = onSnapshotListener(
+      user.uid,
+      "debts",
+      (docs) => setDebts(docs as Debt[])
+    );
+
+    const unsubAssets = onSnapshotListener(
+      user.uid,
+      "assets",
+      (docs) => setAssets(docs as Asset[])
+    );
+
+    const unsubGullakTx = onSnapshotListener(
+      user.uid,
+      "gullak_transactions",
+      (docs) => setGullakTransactions(docs as any[])
+    );
+
+    const unsubLending = onSnapshotListener(
+      user.uid,
+      "lending",
       (docs) => {
-        setIncomes(docs as Income[]);
+        setLending(docs as Lend[]);
         setLoading(false);
       }
     );
@@ -63,6 +113,10 @@ export default function AnalyticsPage() {
     return () => {
       unsubExpenses();
       unsubIncomes();
+      unsubDebts();
+      unsubAssets();
+      unsubGullakTx();
+      unsubLending();
     };
   }, [user]);
 
@@ -84,43 +138,193 @@ export default function AnalyticsPage() {
     };
   }).filter((item) => item.value > 0);
 
-  // 2. Trend Area Chart (monthly totals over the last 6 months)
-  const getLast6MonthsData = () => {
+  // 2. Dynamic aggregation logic based on timeframe & categories
+  const getTrendData = () => {
     const today = new Date();
-    const start = subMonths(today, 5);
-    const months = eachMonthOfInterval({ start, end: today });
+    let intervals: { start: Date; end: Date; name: string }[] = [];
 
-    return months.map((month) => {
-      const monthStr = format(month, "yyyy-MM");
-      const label = format(month, "MMM yyyy");
+    if (timeframe === "weekly") {
+      const start = subWeeks(today, 7);
+      const weeks = eachWeekOfInterval({ start, end: today });
+      intervals = weeks.map((wStart) => {
+        const wEnd = endOfWeek(wStart);
+        return {
+          start: wStart,
+          end: wEnd,
+          name: `${format(wStart, "MMM d")} - ${format(wEnd, "d")}`,
+        };
+      });
+    } else if (timeframe === "yearly") {
+      const start = subYears(today, 2);
+      const years = eachYearOfInterval({ start, end: today });
+      intervals = years.map((yStart) => {
+        const yEnd = endOfYear(yStart);
+        return {
+          start: yStart,
+          end: yEnd,
+          name: format(yStart, "yyyy"),
+        };
+      });
+    } else {
+      // monthly
+      const start = subMonths(today, 5);
+      const months = eachMonthOfInterval({ start, end: today });
+      intervals = months.map((mStart) => {
+        const mEnd = endOfMonth(mStart);
+        return {
+          start: mStart,
+          end: mEnd,
+          name: format(mStart, "MMM yyyy"),
+        };
+      });
+    }
 
-      const monthlyExp = expenses
-        .filter((e) => format(e.date.toDate(), "yyyy-MM") === monthStr)
-        .reduce((sum, e) => sum + e.amount, 0);
+    return intervals.map((interval) => {
+      // Income & Expenses in this specific interval (for individual trend tabs)
+      const intervalInc = incomes
+        .filter((inc) => {
+          const d = inc.date?.toDate();
+          return d && d >= interval.start && d <= interval.end;
+        })
+        .reduce((sum, inc) => sum + inc.amount, 0);
 
-      const monthlyInc = incomes
-        .filter((i) => format(i.date.toDate(), "yyyy-MM") === monthStr)
-        .reduce((sum, i) => sum + i.amount, 0);
+      const intervalExp = expenses
+        .filter((exp) => {
+          const d = exp.date?.toDate();
+          return d && d >= interval.start && d <= interval.end;
+        })
+        .reduce((sum, exp) => sum + exp.amount, 0);
+
+      const savings = Math.max(0, intervalInc - intervalExp);
+
+      // Debts up to interval end
+      let borrowed = 0;
+      let repaid = 0;
+      let interest = 0;
+
+      debts.forEach((debt) => {
+        const dDate = debt.date?.toDate();
+        if (dDate && dDate <= interval.end) {
+          borrowed += debt.amount;
+
+          const reps = debt.repayments || [];
+          repaid += reps
+            .filter((r) => r.date?.toDate() <= interval.end)
+            .reduce((sum, r) => sum + r.amount, 0);
+
+          const dDue = debt.dueDate?.toDate() || dDate;
+          const endCalc = dDue < interval.end ? dDue : interval.end;
+          const durationInDays = differenceInDays(endCalc, dDate);
+          if (durationInDays > 0) {
+            const T = durationInDays / 365.25;
+            const R = debt.interestRate || 0;
+            const intVal =
+              debt.interestType === "compound"
+                ? debt.amount * Math.pow(1 + R / 100, T) - debt.amount
+                : debt.amount * (R / 100) * T;
+            interest += intVal;
+          }
+        }
+      });
+
+      const outstandingDebt = Math.max(0, borrowed + interest - repaid);
+
+      // Lending up to interval end
+      let lent = 0;
+      let returned = 0;
+      let interestEarned = 0;
+
+      lending.forEach((lend) => {
+        const lDate = lend.date?.toDate();
+        if (lDate && lDate <= interval.end) {
+          lent += lend.amount;
+
+          const reps = lend.repayments || [];
+          returned += reps
+            .filter((r) => r.date?.toDate() <= interval.end)
+            .reduce((sum, r) => sum + r.amount, 0);
+
+          const lDue = lend.returnDate?.toDate() || lDate;
+          const endCalc = lDue < interval.end ? lDue : interval.end;
+          const durationInDays = differenceInDays(endCalc, lDate);
+          if (durationInDays > 0) {
+            const T = durationInDays / 365.25;
+            const R = lend.interestRate || 0;
+            const intVal =
+              lend.interestType === "compound"
+                ? lend.amount * Math.pow(1 + R / 100, T) - lend.amount
+                : lend.amount * (R / 100) * T;
+            interestEarned += intVal;
+          }
+        }
+      });
+
+      const outstandingLending = Math.max(0, lent + interestEarned - returned);
+
+      // Assets portfolio value up to interval end
+      const intervalAssetsValue = assets
+        .filter((a) => {
+          const d = a.purchaseDate?.toDate();
+          return d && d <= interval.end;
+        })
+        .reduce((sum, a) => sum + a.currentValue, 0);
+
+      // Gullak savings balance up to interval end
+      const intervalGullakSavings = gullakTransactions
+        .filter((gt) => {
+          const d = gt.date?.toDate();
+          return d && d <= interval.end && !gt.isDeleted;
+        })
+        .reduce((sum, gt) => {
+          return gt.type === "deposit" ? sum + gt.amount : sum - gt.amount;
+        }, 0);
+
+      // Cumulative incomes and expenses up to interval end (for historical net liquid cash trend)
+      const cumulativeIncome = incomes
+        .filter((inc) => {
+          const d = inc.date?.toDate();
+          return d && d <= interval.end;
+        })
+        .reduce((sum, inc) => sum + inc.amount, 0);
+
+      const cumulativeExpense = expenses
+        .filter((exp) => {
+          const d = exp.date?.toDate();
+          return d && d <= interval.end;
+        })
+        .reduce((sum, exp) => sum + exp.amount, 0);
+
+      const cumulativeCash = Math.max(0, cumulativeIncome - cumulativeExpense);
+
+      // Compiled Net Worth
+      const netWorth = cumulativeCash + intervalAssetsValue + Math.max(0, intervalGullakSavings) + outstandingLending - outstandingDebt;
 
       return {
-        name: label,
-        income: monthlyInc,
-        expense: monthlyExp,
+        name: interval.name,
+        income: intervalInc,
+        expense: intervalExp,
+        savings,
+        borrowed,
+        repaid,
+        interest,
+        outstandingDebt,
+        lent,
+        returned,
+        interestEarned,
+        outstandingLending,
+        portfolio: intervalAssetsValue,
+        gullakSavings: Math.max(0, intervalGullakSavings),
+        netWorth,
       };
     });
   };
 
-  const trendData = getLast6MonthsData();
+  const trendData = getTrendData();
 
-  // 3. Category Bar Chart Details
-  const barChartData = categoryChartData;
-
-  // ─── Smart Financial Insights calculations ─────────────
-  // Top Category
+  // Smart Financial Insights calculations
   const topCategoryItem = [...categoryChartData].sort((a, b) => b.value - a.value)[0];
   const topCategory = topCategoryItem ? `${topCategoryItem.name} (${formatCurrency(topCategoryItem.value)})` : "No data";
 
-  // Highest Expense Day
   const getHighestExpenseDay = () => {
     if (expenses.length === 0) return "No data";
     const dayTotals = expenses.reduce((acc, exp) => {
@@ -133,7 +337,6 @@ export default function AnalyticsPage() {
     return highestDay ? `${format(new Date(highestDay), "MMMM d, yyyy")} (${formatCurrency(dayTotals[highestDay])})` : "No data";
   };
 
-  // Average Daily Expense
   const getAverageDailyExpense = () => {
     if (expenses.length === 0) return 0;
     const dates = expenses.map((e) => format(e.date.toDate(), "yyyy-MM-dd"));
@@ -141,10 +344,65 @@ export default function AnalyticsPage() {
     return Math.round(totalExpense / uniqueDaysCount);
   };
 
+  // Debt & Lending Aggregated Statistics for HUD
+  const activeDebtsCount = debts.filter((d) => d.status === "pending").length;
+  const totalPrincipalBorrowed = debts.reduce((sum, d) => sum + d.amount, 0);
+  const totalOutstandingDebt = debts.reduce((sum, d) => {
+    const P = d.amount;
+    const R = d.interestRate || 0;
+    const elapsedYears = differenceInDays(new Date(), d.date.toDate()) / 365.25;
+    const interest = d.interestType === "compound"
+      ? P * Math.pow(1 + R / 100, Math.max(0, elapsedYears)) - P
+      : P * (R / 100) * Math.max(0, elapsedYears);
+    const repaidVal = (d.repayments || []).reduce((s, r) => s + r.amount, 0);
+    return sum + Math.max(0, P + interest - repaidVal);
+  }, 0);
+
+  const activeLendsCount = lending.filter((l) => l.status === "pending").length;
+  const totalPrincipalLent = lending.reduce((sum, l) => sum + l.amount, 0);
+  const totalOutstandingLending = lending.reduce((sum, l) => {
+    const P = l.amount;
+    const R = l.interestRate || 0;
+    const elapsedYears = differenceInDays(new Date(), l.date.toDate()) / 365.25;
+    const interest = l.interestType === "compound"
+      ? P * Math.pow(1 + R / 100, Math.max(0, elapsedYears)) - P
+      : P * (R / 100) * Math.max(0, elapsedYears);
+    const repaidVal = (l.repayments || []).reduce((s, r) => s + r.amount, 0);
+    return sum + Math.max(0, P + interest - repaidVal);
+  }, 0);
+
+  // Compiled Financial Health Score Calculations
+  const dtiRatio = totalIncome > 0 ? (totalOutstandingDebt / totalIncome) : 0;
+  const dtiPercent = Math.round(dtiRatio * 100);
+
+  // Components:
+  // 1. Savings Rate component (max 40 pts)
+  const savingsRateScore = Math.min(40, (savingsRate / 100) * 40);
+
+  // 2. Debt-to-Income component (max 30 pts)
+  const dtiScore = Math.max(0, 30 * (1 - Math.min(1, totalOutstandingDebt / (totalIncome || 1))));
+
+  // 3. Portfolio diversity (max 30 pts)
+  const uniqueAssetCategories = new Set(assets.map((a) => a.category)).size;
+  const diversityScore = Math.min(30, uniqueAssetCategories * 10);
+
+  const financialHealthScore = Math.round(savingsRateScore + dtiScore + diversityScore) || 50;
+
+  let healthStatus = "Moderate";
+  let healthColor = "text-amber-500 bg-amber-500/10 border-amber-500/20";
+  if (financialHealthScore >= 80) {
+    healthStatus = "Excellent";
+    healthColor = "text-emerald-500 bg-emerald-500/10 border-emerald-500/20";
+  } else if (financialHealthScore >= 60) {
+    healthStatus = "Good";
+    healthColor = "text-sky-500 bg-sky-500/10 border-sky-500/20";
+  } else if (financialHealthScore < 40) {
+    healthStatus = "Needs Attention";
+    healthColor = "text-red-500 bg-red-500/10 border-red-500/20";
+  }
 
   return (
     <>
-      {/* Page Header */}
       <PageHeader
         title="Analytics"
         description="Visualize expense trends, income correlations, and category distributions."
@@ -212,6 +470,311 @@ export default function AnalyticsPage() {
             </Card>
           </div>
 
+          {/* Financial Health Score & DTI Widget */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 select-none">
+            <Card className="glass-card border-border p-5 flex flex-col justify-between">
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle className="text-sm font-bold">Financial Health Score</CardTitle>
+                  <CardDescription className="text-xs">Based on savings rate, leverage, and asset diversification.</CardDescription>
+                </div>
+                <Badge className={`text-xs px-2.5 py-1 font-semibold border ${healthColor}`}>
+                  {healthStatus}
+                </Badge>
+              </div>
+
+              <div className="flex items-center gap-6 mt-4">
+                {/* Visual circular representation */}
+                <div className="relative h-20 w-20 flex items-center justify-center shrink-0">
+                  <svg className="w-full h-full transform -rotate-90" viewBox="0 0 36 36">
+                    <path
+                      className="text-border"
+                      strokeWidth="3.5"
+                      stroke="currentColor"
+                      fill="none"
+                      d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+                    />
+                    <path
+                      className={cn(
+                        financialHealthScore >= 80
+                          ? "text-emerald-500"
+                          : financialHealthScore >= 60
+                          ? "text-sky-500"
+                          : financialHealthScore >= 40
+                          ? "text-amber-500"
+                          : "text-red-500"
+                      )}
+                      strokeWidth="3.5"
+                      strokeDasharray={`${financialHealthScore}, 100`}
+                      strokeLinecap="round"
+                      stroke="currentColor"
+                      fill="none"
+                      d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+                    />
+                  </svg>
+                  <div className="absolute text-xl font-black text-foreground">{financialHealthScore}</div>
+                </div>
+
+                <div className="space-y-1.5 text-xs text-muted-foreground flex-1">
+                  <div className="flex justify-between">
+                    <span>Savings Habit:</span>
+                    <span className="font-semibold text-foreground">{Math.round(savingsRateScore)} / 40 pts</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Debt Leverage:</span>
+                    <span className="font-semibold text-foreground">{Math.round(dtiScore)} / 30 pts</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Asset Diversification:</span>
+                    <span className="font-semibold text-foreground">{Math.round(diversityScore)} / 30 pts</span>
+                  </div>
+                </div>
+              </div>
+            </Card>
+
+            <Card className="glass-card border-border p-5 flex flex-col justify-between">
+              <div>
+                <CardTitle className="text-sm font-bold">Leverage & Debt-to-Income (DTI)</CardTitle>
+                <CardDescription className="text-xs">Ratio of outstanding debts to total logged income lifetime.</CardDescription>
+              </div>
+
+              <div className="space-y-3.5 mt-4">
+                <div className="flex justify-between items-baseline">
+                  <span className="text-2xl font-black text-foreground">{dtiPercent}%</span>
+                  <Badge variant="outline" className={cn(
+                    "text-[10px] font-bold border",
+                    dtiPercent < 35
+                      ? "text-emerald-500 bg-emerald-500/10 border-emerald-500/20"
+                      : dtiPercent < 50
+                      ? "text-amber-500 bg-amber-500/10 border-amber-500/20"
+                      : "text-red-500 bg-red-500/10 border-red-500/20"
+                  )}>
+                    {dtiPercent < 35 ? "Healthy Leverage" : dtiPercent < 50 ? "Moderate Leverage" : "High Leverage"}
+                  </Badge>
+                </div>
+
+                <div className="space-y-1">
+                  <Progress
+                    value={Math.min(100, dtiPercent)}
+                    className="h-2 bg-background/50"
+                    indicatorClassName={cn(
+                      dtiPercent < 35 ? "bg-emerald-500" : dtiPercent < 50 ? "bg-amber-500" : "bg-red-500"
+                    )}
+                  />
+                  <div className="flex justify-between text-[9px] text-muted-foreground pt-0.5">
+                    <span>0% (Optimal)</span>
+                    <span>35% (Warning)</span>
+                    <span>50%+ (Critical)</span>
+                  </div>
+                </div>
+              </div>
+            </Card>
+          </div>
+
+          {/* Upgraded Financial Trend Segment */}
+          <Card className="glass-card border-border">
+            <CardHeader className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pb-2">
+              <div>
+                <CardTitle className="text-sm font-bold">Financial Trend Explorer</CardTitle>
+                <CardDescription className="text-xs">
+                  Analyze dynamic income, expense, savings, debt, and lending flow patterns.
+                </CardDescription>
+              </div>
+
+              {/* Timeframe selector triggers */}
+              <Tabs
+                value={timeframe}
+                onValueChange={(val) => setTimeframe(val as any)}
+                className="w-full sm:w-auto"
+              >
+                <TabsList className="grid grid-cols-3 w-[200px] h-8 p-0.5 bg-background/50 rounded-lg">
+                  <TabsTrigger value="weekly" className="text-[10px] py-1 rounded-md">Weekly</TabsTrigger>
+                  <TabsTrigger value="monthly" className="text-[10px] py-1 rounded-md">Monthly</TabsTrigger>
+                  <TabsTrigger value="yearly" className="text-[10px] py-1 rounded-md">Yearly</TabsTrigger>
+                </TabsList>
+              </Tabs>
+            </CardHeader>
+
+            <CardContent className="space-y-6">
+              {/* Category tabs selector */}
+              <div className="flex flex-wrap gap-2 pb-2 border-b border-border/50">
+                {([
+                  "combined",
+                  "income",
+                  "expense",
+                  "savings",
+                  "net-worth",
+                  "portfolio-growth",
+                  "gullak-growth",
+                  "debt",
+                  "lending",
+                ] as const).map((cat) => (
+                  <Button
+                    key={cat}
+                    onClick={() => setActiveCategory(cat)}
+                    variant={activeCategory === cat ? "default" : "outline"}
+                    className="h-8 rounded-lg text-xs font-semibold px-3 capitalize"
+                  >
+                    {cat.replace("-", " ")}
+                  </Button>
+                ))}
+              </div>
+
+              {/* Chart container area */}
+              <div className="relative w-full h-[320px]">
+                {trendData.length === 0 ? (
+                  <div className="flex items-center justify-center h-full text-xs text-muted-foreground">
+                    No transaction data found for this interval
+                  </div>
+                ) : (
+                  <ResponsiveContainer width="100%" height={320}>
+                    {activeCategory === "debt" ? (
+                      <BarChart data={trendData} margin={{ left: -10, right: 10, top: 10 }}>
+                        <CartesianGrid strokeDasharray="3 3" className="stroke-border/40" />
+                        <XAxis dataKey="name" tick={{ fontSize: 9 }} />
+                        <YAxis tick={{ fontSize: 9 }} />
+                        <Tooltip formatter={(value: any) => formatCurrency(Number(value || 0))} />
+                        <Legend wrapperStyle={{ fontSize: 10 }} />
+                        <Bar dataKey="borrowed" fill="#fb923c" name="Borrowed Principal" radius={[4, 4, 0, 0]} />
+                        <Bar dataKey="interest" fill="#ef4444" name="Interest Accrued" radius={[4, 4, 0, 0]} />
+                        <Bar dataKey="repaid" fill="#10b981" name="Repaid Amount" radius={[4, 4, 0, 0]} />
+                        <Bar dataKey="outstandingDebt" fill="#a855f7" name="Outstanding Balance" radius={[4, 4, 0, 0]} />
+                      </BarChart>
+                    ) : activeCategory === "lending" ? (
+                      <BarChart data={trendData} margin={{ left: -10, right: 10, top: 10 }}>
+                        <CartesianGrid strokeDasharray="3 3" className="stroke-border/40" />
+                        <XAxis dataKey="name" tick={{ fontSize: 9 }} />
+                        <YAxis tick={{ fontSize: 9 }} />
+                        <Tooltip formatter={(value: any) => formatCurrency(Number(value || 0))} />
+                        <Legend wrapperStyle={{ fontSize: 10 }} />
+                        <Bar dataKey="lent" fill="#38bdf8" name="Principal Lent" radius={[4, 4, 0, 0]} />
+                        <Bar dataKey="interestEarned" fill="#f59e0b" name="Interest Earned" radius={[4, 4, 0, 0]} />
+                        <Bar dataKey="returned" fill="#10b981" name="Returns Received" radius={[4, 4, 0, 0]} />
+                        <Bar dataKey="outstandingLending" fill="#ec4899" name="Remaining Receivable" radius={[4, 4, 0, 0]} />
+                      </BarChart>
+                    ) : activeCategory === "net-worth" ? (
+                      <AreaChart data={trendData} margin={{ left: -10, right: 10, top: 10 }}>
+                        <defs>
+                          <linearGradient id="colorNet" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="#a855f7" stopOpacity={0.2} />
+                            <stop offset="95%" stopColor="#a855f7" stopOpacity={0} />
+                          </linearGradient>
+                        </defs>
+                        <CartesianGrid strokeDasharray="3 3" className="stroke-border/40" />
+                        <XAxis dataKey="name" tick={{ fontSize: 9 }} />
+                        <YAxis tick={{ fontSize: 9 }} />
+                        <Tooltip formatter={(value: any) => formatCurrency(Number(value || 0))} />
+                        <Legend wrapperStyle={{ fontSize: 10 }} />
+                        <Area type="monotone" dataKey="netWorth" stroke="#a855f7" fillOpacity={1} fill="url(#colorNet)" name="Net Worth" strokeWidth={2} />
+                      </AreaChart>
+                    ) : activeCategory === "portfolio-growth" ? (
+                      <AreaChart data={trendData} margin={{ left: -10, right: 10, top: 10 }}>
+                        <defs>
+                          <linearGradient id="colorPort" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="#ec4899" stopOpacity={0.2} />
+                            <stop offset="95%" stopColor="#ec4899" stopOpacity={0} />
+                          </linearGradient>
+                        </defs>
+                        <CartesianGrid strokeDasharray="3 3" className="stroke-border/40" />
+                        <XAxis dataKey="name" tick={{ fontSize: 9 }} />
+                        <YAxis tick={{ fontSize: 9 }} />
+                        <Tooltip formatter={(value: any) => formatCurrency(Number(value || 0))} />
+                        <Legend wrapperStyle={{ fontSize: 10 }} />
+                        <Area type="monotone" dataKey="portfolio" stroke="#ec4899" fillOpacity={1} fill="url(#colorPort)" name="Portfolio Value" strokeWidth={2} />
+                      </AreaChart>
+                    ) : activeCategory === "gullak-growth" ? (
+                      <AreaChart data={trendData} margin={{ left: -10, right: 10, top: 10 }}>
+                        <defs>
+                          <linearGradient id="colorGull" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="#eab308" stopOpacity={0.2} />
+                            <stop offset="95%" stopColor="#eab308" stopOpacity={0} />
+                          </linearGradient>
+                        </defs>
+                        <CartesianGrid strokeDasharray="3 3" className="stroke-border/40" />
+                        <XAxis dataKey="name" tick={{ fontSize: 9 }} />
+                        <YAxis tick={{ fontSize: 9 }} />
+                        <Tooltip formatter={(value: any) => formatCurrency(Number(value || 0))} />
+                        <Legend wrapperStyle={{ fontSize: 10 }} />
+                        <Area type="monotone" dataKey="gullakSavings" stroke="#eab308" fillOpacity={1} fill="url(#colorGull)" name="Gullak Balance" strokeWidth={2} />
+                      </AreaChart>
+                    ) : (
+                      <AreaChart data={trendData} margin={{ left: -10, right: 10, top: 10 }}>
+                        <defs>
+                          <linearGradient id="colorInc" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="#10b981" stopOpacity={0.2} />
+                            <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
+                          </linearGradient>
+                          <linearGradient id="colorExp" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="#ff5b8a" stopOpacity={0.2} />
+                            <stop offset="95%" stopColor="#ff5b8a" stopOpacity={0} />
+                          </linearGradient>
+                          <linearGradient id="colorSav" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="#06b6d4" stopOpacity={0.2} />
+                            <stop offset="95%" stopColor="#06b6d4" stopOpacity={0} />
+                          </linearGradient>
+                        </defs>
+                        <CartesianGrid strokeDasharray="3 3" className="stroke-border/40" />
+                        <XAxis dataKey="name" tick={{ fontSize: 9 }} />
+                        <YAxis tick={{ fontSize: 9 }} />
+                        <Tooltip formatter={(value: any) => formatCurrency(Number(value || 0))} />
+                        <Legend wrapperStyle={{ fontSize: 10 }} />
+
+                        {(activeCategory === "income" || activeCategory === "combined") && (
+                          <Area type="monotone" dataKey="income" stroke="#10b981" fillOpacity={1} fill="url(#colorInc)" name="Income" strokeWidth={2} />
+                        )}
+                        {(activeCategory === "expense" || activeCategory === "combined") && (
+                          <Area type="monotone" dataKey="expense" stroke="#ff5b8a" fillOpacity={1} fill="url(#colorExp)" name="Expense" strokeWidth={2} />
+                        )}
+                        {(activeCategory === "savings" || activeCategory === "combined") && (
+                          <Area type="monotone" dataKey="savings" stroke="#06b6d4" fillOpacity={1} fill="url(#colorSav)" name="Savings" strokeWidth={2} />
+                        )}
+                      </AreaChart>
+                    )}
+                  </ResponsiveContainer>
+                )}
+              </div>
+
+              {/* Aggregated HUD statistics beneath explorer */}
+              {activeCategory === "debt" && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
+                  <div className="p-3.5 bg-background/30 rounded-xl border border-border">
+                    <span className="text-[9px] font-bold text-muted-foreground uppercase tracking-wider block">Active Debts Count</span>
+                    <div className="text-base font-bold text-foreground mt-1 flex items-center gap-1.5">
+                      <ArrowRightLeft className="h-4 w-4 text-orange-400" /> {activeDebtsCount} Loans
+                    </div>
+                  </div>
+                  <div className="p-3.5 bg-background/30 rounded-xl border border-border">
+                    <span className="text-[9px] font-bold text-muted-foreground uppercase tracking-wider block">Total Borrowed Principal</span>
+                    <div className="text-base font-bold text-foreground mt-1">{formatCurrency(totalPrincipalBorrowed)}</div>
+                  </div>
+                  <div className="p-3.5 bg-background/30 rounded-xl border border-border">
+                    <span className="text-[9px] font-bold text-muted-foreground uppercase tracking-wider block">Outstanding Payable Balance</span>
+                    <div className="text-base font-bold text-orange-400 mt-1">{formatCurrency(totalOutstandingDebt)}</div>
+                  </div>
+                </div>
+              )}
+
+              {activeCategory === "lending" && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
+                  <div className="p-3.5 bg-background/30 rounded-xl border border-border">
+                    <span className="text-[9px] font-bold text-muted-foreground uppercase tracking-wider block">Active Lends Count</span>
+                    <div className="text-base font-bold text-foreground mt-1 flex items-center gap-1.5">
+                      <Handshake className="h-4 w-4 text-sky-400" /> {activeLendsCount} Debited
+                    </div>
+                  </div>
+                  <div className="p-3.5 bg-background/30 rounded-xl border border-border">
+                    <span className="text-[9px] font-bold text-muted-foreground uppercase tracking-wider block">Total Principal Lent</span>
+                    <div className="text-base font-bold text-foreground mt-1">{formatCurrency(totalPrincipalLent)}</div>
+                  </div>
+                  <div className="p-3.5 bg-background/30 rounded-xl border border-border">
+                    <span className="text-[9px] font-bold text-muted-foreground uppercase tracking-wider block">Outstanding Receivable returns</span>
+                    <div className="text-base font-bold text-sky-400 mt-1">{formatCurrency(totalOutstandingLending)}</div>
+                  </div>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
           {/* Charts Row 1: Pie and Bar charts for Category Dist */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Category Pie Chart */}
@@ -227,7 +790,7 @@ export default function AnalyticsPage() {
                   </div>
                 ) : (
                   <div className="relative w-full h-[280px]">
-                    <ResponsiveContainer width="100%" height="100%" minHeight={280}>
+                    <ResponsiveContainer width="100%" height={280}>
                       <PieChart>
                         <Pie
                           data={categoryChartData}
@@ -258,20 +821,20 @@ export default function AnalyticsPage() {
                 <CardDescription className="text-xs">Spend volumes compared side by side.</CardDescription>
               </CardHeader>
               <CardContent className="h-[280px]">
-                {barChartData.length === 0 ? (
+                {categoryChartData.length === 0 ? (
                   <div className="flex items-center justify-center h-full text-xs text-muted-foreground">
                     No expense data to display
                   </div>
                 ) : (
                   <div className="relative w-full h-[280px]">
-                    <ResponsiveContainer width="100%" height="100%" minHeight={280}>
-                      <BarChart data={barChartData} margin={{ left: -10, right: 10, top: 10 }}>
+                    <ResponsiveContainer width="100%" height={280}>
+                      <BarChart data={categoryChartData} margin={{ left: -10, right: 10, top: 10 }}>
                         <CartesianGrid strokeDasharray="3 3" className="stroke-border/40" />
-                        <XAxis dataKey="name" tick={{ fontSize: 10 }} />
-                        <YAxis tick={{ fontSize: 10 }} />
+                        <XAxis dataKey="name" tick={{ fontSize: 9 }} />
+                        <YAxis tick={{ fontSize: 9 }} />
                         <Tooltip formatter={(value: any) => formatCurrency(Number(value || 0))} />
                         <Bar dataKey="value" radius={[6, 6, 0, 0]}>
-                          {barChartData.map((entry, index) => (
+                          {categoryChartData.map((entry, index) => (
                             <Cell key={`cell-${index}`} fill={entry.color} />
                           ))}
                         </Bar>
@@ -279,42 +842,6 @@ export default function AnalyticsPage() {
                     </ResponsiveContainer>
                   </div>
                 )}
-              </CardContent>
-            </Card>
-          </div>
-
-          {/* Charts Row 2: Inflow vs Outflow over time */}
-          <div className="grid grid-cols-1 gap-6">
-            {/* Area trend graph */}
-            <Card className="glass-card border-border">
-              <CardHeader>
-                <CardTitle className="text-sm">Financial Trends</CardTitle>
-                <CardDescription className="text-xs">Income vs Expense trends over the last 6 months.</CardDescription>
-              </CardHeader>
-              <CardContent className="h-[300px]">
-                <div className="relative w-full h-[300px]">
-                  <ResponsiveContainer width="100%" height="100%" minHeight={300}>
-                    <AreaChart data={trendData} margin={{ left: -10, right: 10, top: 10 }}>
-                      <defs>
-                        <linearGradient id="colorIncome" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="#10b981" stopOpacity={0.2}/>
-                          <stop offset="95%" stopColor="#10b981" stopOpacity={0}/>
-                        </linearGradient>
-                        <linearGradient id="colorExpense" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="#ff5b8a" stopOpacity={0.2}/>
-                          <stop offset="95%" stopColor="#ff5b8a" stopOpacity={0}/>
-                        </linearGradient>
-                      </defs>
-                      <CartesianGrid strokeDasharray="3 3" className="stroke-border/40" />
-                      <XAxis dataKey="name" tick={{ fontSize: 10 }} />
-                      <YAxis tick={{ fontSize: 10 }} />
-                      <Tooltip formatter={(value: any) => formatCurrency(Number(value || 0))} />
-                      <Legend verticalAlign="top" height={36} wrapperStyle={{ fontSize: 11 }} />
-                      <Area type="monotone" dataKey="income" stroke="#10b981" fillOpacity={1} fill="url(#colorIncome)" name="Income" />
-                      <Area type="monotone" dataKey="expense" stroke="#ff5b8a" fillOpacity={1} fill="url(#colorExpense)" name="Expense" />
-                    </AreaChart>
-                  </ResponsiveContainer>
-                </div>
               </CardContent>
             </Card>
           </div>

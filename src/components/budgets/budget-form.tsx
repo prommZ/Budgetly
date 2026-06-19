@@ -144,7 +144,7 @@ export function BudgetForm({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[425px] glass-card border-border">
+      <DialogContent className="sm:max-w-[425px] premium-dropdown border-border">
         <DialogHeader>
           <DialogTitle>{budgetId ? "Edit Budget" : "Create Budget"}</DialogTitle>
           <DialogDescription>

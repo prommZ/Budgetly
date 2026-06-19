@@ -706,7 +706,7 @@ function DebtsContent() {
 
       {/* Record Repayment Dialog */}
       <Dialog open={repaymentOpen} onOpenChange={setRepaymentOpen}>
-        <DialogContent className="sm:max-w-[400px] glass-card border-border select-none">
+        <DialogContent className="sm:max-w-[400px] premium-dropdown border-border select-none">
           <DialogHeader>
             <DialogTitle>Record Loan Repayment</DialogTitle>
             <DialogDescription>

@@ -22,6 +22,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -42,9 +47,13 @@ import {
   ChevronDown,
   TrendingUp,
   Briefcase,
-  AlertTriangle,
   Plus,
   Handshake,
+  Wifi,
+  WifiOff,
+  RefreshCw,
+  Clock,
+  Database,
 } from "lucide-react";
 import { toast } from "sonner";
 import { AnimatePresence } from "framer-motion";
@@ -161,30 +170,88 @@ export function TopBar() {
 
       {/* Action Icons */}
       <div className="flex items-center gap-2">
-        {/* Connection Offline Indicator */}
-        {!isOnline && (
-          <div className="flex items-center gap-1.5 bg-amber-500/10 border border-amber-500/20 text-amber-500 rounded-xl px-2.5 py-1 text-[10px] font-bold select-none animate-pulse h-9">
-            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-            <span>Offline</span>
-            {pendingSyncCount > 0 && (
-              <span className="bg-amber-500 text-black rounded-full px-1.5 py-0.5 text-[8px] font-black ml-1 shrink-0">
-                {pendingSyncCount}
+        {/* Clickable Network Status Panel Popover */}
+        <Popover>
+          <PopoverTrigger render={
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-9 px-2.5 rounded-xl flex items-center gap-1.5 border-border bg-card/40 hover:bg-accent text-xs font-semibold select-none shadow-sm"
+              title={isOnline ? (pendingSyncCount > 0 ? "Status: Syncing..." : `Status: Online\nLast Synced: ${lastSyncTime || "N/A"}`) : `Status: Offline\nPending Changes: ${pendingSyncCount}`}
+            >
+              <span className={`h-2 w-2 rounded-full ${!isOnline ? "bg-red-500 animate-pulse" : pendingSyncCount > 0 ? "bg-amber-500 animate-pulse" : "bg-emerald-500"}`} />
+              <span className="hidden sm:inline">
+                {!isOnline ? "Offline" : pendingSyncCount > 0 ? "Syncing..." : "Online"}
               </span>
-            )}
-          </div>
-        )}
-        {isOnline && pendingSyncCount > 0 && (
-          <div className="flex items-center gap-1.5 bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 rounded-xl px-2.5 py-1 text-[10px] font-bold select-none h-9 animate-pulse">
-            <span className="h-2 w-2 rounded-full bg-emerald-500 animate-ping shrink-0" />
-            <span>Syncing {pendingSyncCount}...</span>
-          </div>
-        )}
-        {isOnline && pendingSyncCount === 0 && lastSyncTime && (
-          <div className="hidden lg:flex flex-col text-[9px] text-muted-foreground text-right mr-2 select-none leading-none">
-            <span>Last Synced</span>
-            <span className="font-bold text-foreground pt-0.5">{lastSyncTime}</span>
-          </div>
-        )}
+            </Button>
+          } />
+          <PopoverContent className="w-64 p-4 premium-dropdown border-border select-none" align="end">
+            <div className="space-y-4 text-xs">
+              <div className="flex items-center justify-between border-b border-border/50 pb-2">
+                <span className="font-bold text-sm text-foreground font-sans">Sync Center</span>
+                <span className={`flex items-center gap-1.5 font-bold text-[10px] uppercase font-sans ${!isOnline ? "text-red-500" : pendingSyncCount > 0 ? "text-amber-500" : "text-emerald-500"}`}>
+                  <span className={`h-1.5 w-1.5 rounded-full ${!isOnline ? "bg-red-500 animate-pulse" : pendingSyncCount > 0 ? "bg-amber-500 animate-pulse" : "bg-emerald-500"}`} />
+                  {!isOnline ? "Offline" : pendingSyncCount > 0 ? "Syncing..." : "Online"}
+                </span>
+              </div>
+
+              <div className="space-y-3">
+                {/* Connection Health */}
+                <div className="flex items-start gap-2.5">
+                  <div className="h-7 w-7 rounded-lg bg-background flex items-center justify-center border border-border shrink-0 mt-0.5">
+                    {!isOnline ? (
+                      <WifiOff className="h-4 w-4 text-red-500" />
+                    ) : pendingSyncCount > 0 ? (
+                      <RefreshCw className="h-4 w-4 text-amber-500 animate-spin" />
+                    ) : (
+                      <Wifi className="h-4 w-4 text-emerald-500" />
+                    )}
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-medium text-muted-foreground block leading-none font-sans">Connection Health</span>
+                    <span className="font-bold text-foreground mt-1.5 block font-sans">
+                      {isOnline ? "Excellent (Online)" : "No Internet (Offline)"}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Last Sync */}
+                <div className="flex items-start gap-2.5">
+                  <div className="h-7 w-7 rounded-lg bg-background flex items-center justify-center border border-border shrink-0 mt-0.5">
+                    <Clock className="h-4 w-4 text-primary" />
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-medium text-muted-foreground block leading-none font-sans">Last Synced</span>
+                    <span className="font-bold text-foreground mt-1.5 block font-sans">
+                      {lastSyncTime || "Not yet synced"}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Pending changes */}
+                <div className="flex items-start gap-2.5">
+                  <div className="h-7 w-7 rounded-lg bg-background flex items-center justify-center border border-border shrink-0 mt-0.5">
+                    <Database className="h-4 w-4 text-indigo-500" />
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-medium text-muted-foreground block leading-none font-sans">Pending Sync Changes</span>
+                    <span className="font-bold text-foreground mt-1.5 block font-sans">
+                      {pendingSyncCount} operations
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="border-t border-border/50 pt-2 text-[10px] text-muted-foreground leading-relaxed font-sans">
+                {isOnline
+                  ? pendingSyncCount > 0
+                    ? "Processing queued offline operations sequentially..."
+                    : "All changes are successfully synchronized with Cloud Firestore."
+                  : `You are currently offline. ${pendingSyncCount > 0 ? `${pendingSyncCount} operations are queued locally` : "Changes are saved locally"} and will sync automatically when connection returns.`}
+              </div>
+            </div>
+          </PopoverContent>
+        </Popover>
 
         {/* Quick Actions Dropdown */}
         <DropdownMenu>

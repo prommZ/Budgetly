@@ -622,7 +622,7 @@ function LendingContent() {
 
       {/* Record Return Payment Modal */}
       <Dialog open={returnOpen} onOpenChange={setReturnOpen}>
-        <DialogContent className="sm:max-w-[400px] glass-card border-border select-none">
+        <DialogContent className="sm:max-w-[400px] premium-dropdown border-border select-none">
           <DialogHeader>
             <DialogTitle>Record Return Payment</DialogTitle>
             <DialogDescription>

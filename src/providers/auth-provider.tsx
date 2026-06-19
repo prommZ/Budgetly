@@ -5,126 +5,126 @@ import { useRouter, usePathname } from "next/navigation";
 import { useAuthStore } from "@/stores/auth-store";
 import { onAuthChange } from "@/lib/firebase/auth";
 import { getUserProfile } from "@/lib/firebase/firestore";
+import "@/lib/firebase/warning-suppressor";
 
 const PUBLIC_ROUTES = ["/login", "/register", "/reset-password"];
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
-  const { setUser, setLoading, setProfileCompleted, setProfile, loading } = useAuthStore();
+  const { user, profileCompleted, loading, setUser, setLoading, setProfileCompleted, setProfile } = useAuthStore();
 
+  // 1. Mount listener for Firebase Auth state changes (runs once)
   useEffect(() => {
-    const unsubscribe = onAuthChange(async (user) => {
-      setUser(user);
+    const unsubscribe = onAuthChange(async (firebaseUser) => {
+      setUser(firebaseUser);
 
-      if (user) {
-        // 1. Immediately handle offline case without hitting Firestore
+      if (firebaseUser) {
         const isOffline = typeof navigator !== "undefined" && !navigator.onLine;
-        
+
         if (isOffline) {
           const cachedCompleted = localStorage.getItem("profileCompleted") === "true";
           const cachedProfileStr = localStorage.getItem("cachedProfile");
-          
+
           if (cachedProfileStr) {
             try {
               const cachedProfile = JSON.parse(cachedProfileStr);
-              setProfileCompleted(cachedCompleted);
               setProfile(cachedProfile);
-              if (cachedCompleted && PUBLIC_ROUTES.includes(pathname)) {
-                router.push("/");
-              }
+              setProfileCompleted(cachedCompleted);
               setLoading(false);
               return;
             } catch {
               // Cache corrupt
             }
           }
-          
-          // If offline and no cache available, do NOT force redirect to profile-setup, stay on current page
-          setProfileCompleted(false);
+
+          // If offline and no cache is found, default to true to bypass setup redirects
           setProfile(null);
+          setProfileCompleted(true);
           setLoading(false);
           return;
         }
 
-        // 2. Online path: Fetch from Firestore
+        // Online path: Fetch from Firestore
         try {
-          const profileData = await getUserProfile(user.uid);
-          
+          const profileData = await getUserProfile(firebaseUser.uid);
+
           if (!profileData) {
             const cachedCompleted = localStorage.getItem("profileCompleted") === "true";
             const cachedProfileStr = localStorage.getItem("cachedProfile");
             if (cachedCompleted && cachedProfileStr) {
               try {
                 const cachedProfile = JSON.parse(cachedProfileStr);
-                setProfileCompleted(true);
                 setProfile(cachedProfile);
-                if (PUBLIC_ROUTES.includes(pathname)) {
-                  router.push("/");
-                }
+                setProfileCompleted(true);
                 setLoading(false);
                 return;
               } catch {
-                // Cache corrupt or empty, ignore and continue
+                // Cache corrupt or empty
               }
             }
           }
 
           const completed = profileData?.profileCompleted === true;
-          
+
           // Cache in localStorage for offline persistence
           localStorage.setItem("profileCompleted", completed ? "true" : "false");
           if (profileData) {
             localStorage.setItem("cachedProfile", JSON.stringify(profileData));
           }
 
-          setProfileCompleted(completed);
           setProfile(profileData as any);
-
-          if (!completed && pathname !== "/profile-setup") {
-            router.push("/profile-setup");
-          } else if (completed && PUBLIC_ROUTES.includes(pathname)) {
-            router.push("/");
-          }
+          setProfileCompleted(completed);
         } catch (err) {
           console.error("Auth change logic error:", err);
-          
+
           // Recovery from local storage cache if offline/unavailable
           const cachedCompleted = localStorage.getItem("profileCompleted") === "true";
           const cachedProfileStr = localStorage.getItem("cachedProfile");
-          
+
           if (cachedProfileStr) {
             try {
               const cachedProfile = JSON.parse(cachedProfileStr);
-              setProfileCompleted(cachedCompleted);
               setProfile(cachedProfile);
-              if (cachedCompleted && PUBLIC_ROUTES.includes(pathname)) {
-                router.push("/");
-              }
+              setProfileCompleted(cachedCompleted);
             } catch {
-              // Cache corrupt, fallback
-              setProfileCompleted(false);
+              // Cache corrupt, fallback and bypass setup redirects during network drop
               setProfile(null);
+              setProfileCompleted(true);
             }
           } else {
-            // No cache available, but since it is a connectivity failure, do NOT redirect to profile setup
-            setProfileCompleted(false);
+            // Default to bypass redirects on connectivity failure
             setProfile(null);
+            setProfileCompleted(true);
           }
         }
       } else {
-        setProfileCompleted(false);
         setProfile(null);
-        if (!PUBLIC_ROUTES.includes(pathname)) {
-          router.push("/login");
-        }
+        setProfileCompleted(false);
       }
 
       setLoading(false);
     });
 
     return () => unsubscribe();
-  }, [pathname, router, setLoading, setProfileCompleted, setProfile, setUser]);
+  }, [setUser, setProfile, setProfileCompleted, setLoading]);
+
+  // 2. Separate router redirect enforcement checking (runs on pathname / state change)
+  useEffect(() => {
+    if (loading) return;
+
+    if (user) {
+      if (!profileCompleted && pathname !== "/profile-setup") {
+        router.push("/profile-setup");
+      } else if (profileCompleted && PUBLIC_ROUTES.includes(pathname)) {
+        router.push("/");
+      }
+    } else {
+      if (!PUBLIC_ROUTES.includes(pathname)) {
+        router.push("/login");
+      }
+    }
+  }, [user, profileCompleted, loading, pathname, router]);
 
   if (loading) {
     return (

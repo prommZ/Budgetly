@@ -155,7 +155,7 @@ export function DebtForm({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[550px] glass-card border-border">
+      <DialogContent className="sm:max-w-[550px] premium-dropdown border-border">
         <DialogHeader>
           <DialogTitle>{debtId ? "Edit Loan/Debt" : "Add Loan/Debt"}</DialogTitle>
           <DialogDescription>

@@ -21,6 +21,13 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   Plus,
   MoreVertical,
   Edit2,
@@ -289,7 +296,7 @@ function PortfolioContent() {
                 </CardHeader>
                 <CardContent className="h-[280px]">
                   <div className="relative w-full h-[280px]">
-                    <ResponsiveContainer width="100%" height="100%" minHeight={280}>
+                    <ResponsiveContainer width="100%" height={280}>
                       <PieChart>
                         <Pie
                           data={assetChartData}
@@ -320,7 +327,7 @@ function PortfolioContent() {
                 </CardHeader>
                 <CardContent className="h-[280px]">
                   <div className="relative w-full h-[280px]">
-                    <ResponsiveContainer width="100%" height="100%" minHeight={280}>
+                    <ResponsiveContainer width="100%" height={280}>
                       <PieChart>
                         <Pie
                           data={categoryChartData}
@@ -351,7 +358,7 @@ function PortfolioContent() {
                 </CardHeader>
                 <CardContent className="h-[280px]">
                   <div className="relative w-full h-[280px]">
-                    <ResponsiveContainer width="100%" height="100%" minHeight={280}>
+                    <ResponsiveContainer width="100%" height={280}>
                       <BarChart data={riskChartData} margin={{ left: -10, right: 10, top: 10 }}>
                         <CartesianGrid strokeDasharray="3 3" className="stroke-border/40" />
                         <XAxis dataKey="name" tick={{ fontSize: 9 }} />
@@ -387,16 +394,17 @@ function PortfolioContent() {
               {/* Category Filter */}
               <div className="flex items-center gap-2 w-full sm:w-auto">
                 <SlidersHorizontal className="h-4 w-4 text-muted-foreground shrink-0" />
-                <select
-                  value={categoryFilter}
-                  onChange={(e) => setCategoryFilter(e.target.value)}
-                  className="w-full sm:w-[180px] bg-background border border-input text-xs py-1.5 px-2.5 rounded-lg text-foreground focus:outline-none"
-                >
-                  <option value="all">All Categories</option>
-                  {Object.entries(CATEGORY_LABELS).map(([key, val]) => (
-                    <option key={key} value={key}>{val}</option>
-                  ))}
-                </select>
+                <Select value={categoryFilter} onValueChange={(val) => setCategoryFilter(val || "all")}>
+                  <SelectTrigger size="sm" className="w-full sm:w-[180px] text-xs">
+                    <SelectValue placeholder="All Categories" />
+                  </SelectTrigger>
+                  <SelectContent className="text-xs">
+                    <SelectItem value="all">All Categories</SelectItem>
+                    {Object.entries(CATEGORY_LABELS).map(([key, val]) => (
+                      <SelectItem key={key} value={key}>{val}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
             </div>
 
@@ -471,7 +479,7 @@ function PortfolioContent() {
                                 }>
                                   <MoreVertical className="h-4 w-4 text-muted-foreground" />
                                 </DropdownMenuTrigger>
-                                <DropdownMenuContent align="end" className="w-[150px] glass-card">
+                                <DropdownMenuContent align="end" className="w-[150px] premium-dropdown">
                                   <DropdownMenuItem
                                     onClick={() => handleEdit(asset)}
                                     className="flex items-center gap-2 cursor-pointer text-xs font-semibold"

@@ -330,7 +330,7 @@ function ExpensesContent() {
                             }>
                               <MoreVertical className="h-4 w-4 text-muted-foreground" />
                             </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end" className="w-[140px] glass-card">
+                            <DropdownMenuContent align="end" className="w-[140px] premium-dropdown">
                               <DropdownMenuItem
                                 onClick={() => handleEdit(expense)}
                                 className="flex items-center gap-2 cursor-pointer text-sm"

@@ -155,7 +155,7 @@ export function LendForm({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[480px] glass-card border-border max-h-[90vh] overflow-y-auto pr-6 no-scrollbar">
+      <DialogContent className="sm:max-w-[480px] premium-dropdown border-border max-h-[90vh] overflow-y-auto pr-6 no-scrollbar">
         <DialogHeader>
           <DialogTitle>{lendId ? "Edit Lending Record" : "Lend Money"}</DialogTitle>
           <DialogDescription>

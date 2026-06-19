@@ -162,6 +162,8 @@ export interface GullakTransaction {
   type: "deposit" | "withdrawal";
   date: Timestamp;
   notes: string;
+  isDeleted?: boolean;
+  linkedLedgerId?: string;
 }
 
 // ─── Notification ────────────────────────────────────────

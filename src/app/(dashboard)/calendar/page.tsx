@@ -497,7 +497,7 @@ export default function CalendarPage() {
 
       {/* Day Transaction List Details Dialog */}
       <Dialog open={detailsOpen} onOpenChange={setDetailsOpen}>
-        <DialogContent className="sm:max-w-[450px] glass-card border-border">
+        <DialogContent className="sm:max-w-[450px] premium-dropdown border-border">
           <DialogHeader>
             <DialogTitle>
               {selectedDate ? format(selectedDate, "eeee, MMMM dd, yyyy") : "Transactions"}

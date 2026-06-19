@@ -7,6 +7,8 @@ import { useAuthStore } from "@/stores/auth-store";
 import { signOut } from "@/lib/firebase/auth";
 import { getDocuments } from "@/lib/firebase/firestore";
 import { updatePassword } from "firebase/auth";
+import { clearIndexedDbPersistence } from "firebase/firestore";
+import { db } from "@/lib/firebase/config";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -20,6 +22,7 @@ import {
   LogOut,
   Loader2,
   Check,
+  RefreshCw,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useForm } from "react-hook-form";
@@ -44,6 +47,26 @@ export default function SettingsPage() {
   const { user } = useAuthStore();
   const [submittingPassword, setSubmittingPassword] = useState(false);
   const [exportingData, setExportingData] = useState(false);
+  const [resettingCache, setResettingCache] = useState(false);
+
+  const handleResetCache = async () => {
+    setResettingCache(true);
+    toast.info("Clearing offline database cache...");
+    try {
+      await clearIndexedDbPersistence(db);
+      toast.success("Cache cleared! Reloading the application...");
+      setTimeout(() => {
+        if (typeof window !== "undefined") {
+          window.location.reload();
+        }
+      }, 1500);
+    } catch (err) {
+      console.error(err);
+      toast.error("Failed to clear local cache. Please reload manually.");
+    } finally {
+      setResettingCache(false);
+    }
+  };
 
   const {
     register,
@@ -192,6 +215,28 @@ export default function SettingsPage() {
                   <Download className="h-4 w-4 text-primary" />
                 )}
                 Export all documents (JSON)
+              </Button>
+            </CardContent>
+          </Card>
+
+          {/* Troubleshooting card */}
+          <Card className="glass-card border-border">
+            <CardHeader>
+              <CardTitle className="text-sm">Troubleshooting & Cache</CardTitle>
+              <CardDescription className="text-xs">Reset local database offline cache if you notice indexing synchronization issues.</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Button
+                onClick={handleResetCache}
+                disabled={resettingCache}
+                className="w-full rounded-xl bg-card border-border hover:bg-destructive/10 hover:text-destructive border border-border text-foreground flex justify-start items-center gap-3 h-12 text-sm font-semibold"
+              >
+                {resettingCache ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-destructive" />
+                ) : (
+                  <RefreshCw className="h-4 w-4 text-destructive" />
+                )}
+                Reset Offline Cache
               </Button>
             </CardContent>
           </Card>

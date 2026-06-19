@@ -12,20 +12,126 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
+    // Individual subcollection schema validation helpers
+    function isValidExpense(data) {
+      return data.amount is number && data.amount > 0
+        && data.category is string && data.category.size() <= 100
+        && data.date is timestamp
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500));
+    }
+
+    function isValidIncome(data) {
+      return data.amount is number && data.amount > 0
+        && data.source is string && data.source.size() <= 100
+        && data.date is timestamp
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500));
+    }
+
+    function isValidBudget(data) {
+      return data.limit is number && data.limit > 0
+        && data.spent is number && data.spent >= 0
+        && data.category is string && data.category.size() <= 100
+        && data.month is string && data.month.matches('^[0-9]{4}-[0-9]{2}$');
+    }
+
+    function isValidDebt(data) {
+      return data.amount is number && data.amount > 0
+        && data.debtName is string && data.debtName.size() <= 100
+        && data.personName is string && data.personName.size() <= 100
+        && data.interestRate is number && data.interestRate >= 0
+        && data.interestType is string && (data.interestType == 'none' || data.interestType == 'simple' || data.interestType == 'compound')
+        && data.repaymentFrequency is string
+        && data.status is string && (data.status == 'pending' || data.status == 'paid')
+        && data.date is timestamp
+        && data.dueDate is timestamp;
+    }
+
+    function isValidLend(data) {
+      return data.amount is number && data.amount > 0
+        && data.lendName is string && data.lendName.size() <= 100
+        && data.personName is string && data.personName.size() <= 100
+        && data.interestRate is number && data.interestRate >= 0
+        && data.interestType is string && (data.interestType == 'none' || data.interestType == 'simple' || data.interestType == 'compound')
+        && data.repaymentFrequency is string
+        && data.status is string && (data.status == 'pending' || data.status == 'received')
+        && data.date is timestamp
+        && data.returnDate is timestamp;
+    }
+
+    function isValidAsset(data) {
+      return data.investmentAmount is number && data.investmentAmount >= 0
+        && data.currentValue is number && data.currentValue >= 0
+        && data.assetName is string && data.assetName.size() <= 100
+        && data.category is string
+        && data.riskLevel is string && (data.riskLevel == 'low' || data.riskLevel == 'medium' || data.riskLevel == 'high')
+        && data.purchaseDate is timestamp;
+    }
+
+    function isValidGullakConfig(data) {
+      return data.goalAmount is number && data.goalAmount >= 0
+        && data.currentSavings is number && data.currentSavings >= 0
+        && (!('targetDuration' in data) || data.targetDuration is number)
+        && (!('targetDelay' in data) || data.targetDelay is number)
+        && (!('goalStartDate' in data) || data.goalStartDate is timestamp || data.goalStartDate == null);
+    }
+
+    function isValidGullakTx(data) {
+      return data.amount is number && data.amount > 0
+        && data.type is string && (data.type == 'deposit' || data.type == 'withdrawal')
+        && data.date is timestamp
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500));
+    }
+
+    function isValidNotification(data) {
+      return data.title is string && data.title.size() <= 150
+        && data.message is string && data.message.size() <= 1000
+        && data.type is string
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.actionType is string && (data.actionType == 'CREATE' || data.actionType == 'UPDATE' || data.actionType == 'DELETE')
+        && data.collectionName is string
+        && data.docId is string
+        && data.timestamp is timestamp;
+    }
+
+    function isValidProfile(data) {
+      return data.email is string
+        && data.firstName is string && data.firstName.size() <= 100
+        && data.lastName is string && data.lastName.size() <= 100
+        && data.username is string && data.username.size() <= 50
+        && data.profileCompleted is bool;
+    }
+
     // Rules for user-specific documents and nested subcollections
     match /users/{userId} {
       // Allow users to manage their own user document
       allow read, write: if isOwner(userId);
       
       // Allow users to read and write all documents under their subcollections
-      // (e.g., users/{uid}/profile/data, users/{uid}/expenses/{id}, etc.)
       match /{subcollection}/{document} {
-        allow read, write: if isOwner(userId);
+        allow read, delete: if isOwner(userId);
+        
+        allow create, update: if isOwner(userId) && (
+          (subcollection == 'expenses' && isValidExpense(request.resource.data)) ||
+          (subcollection == 'income' && isValidIncome(request.resource.data)) ||
+          (subcollection == 'budgets' && isValidBudget(request.resource.data)) ||
+          (subcollection == 'debts' && isValidDebt(request.resource.data)) ||
+          (subcollection == 'lending' && isValidLend(request.resource.data)) ||
+          (subcollection == 'assets' && isValidAsset(request.resource.data)) ||
+          (subcollection == 'gullak_config' && isValidGullakConfig(request.resource.data)) ||
+          (subcollection == 'gullak_transactions' && isValidGullakTx(request.resource.data)) ||
+          (subcollection == 'notifications' && isValidNotification(request.resource.data)) ||
+          (subcollection == 'audit_logs' && isValidAuditLog(request.resource.data)) ||
+          (subcollection == 'profile' && document == 'data' && isValidProfile(request.resource.data)) ||
+          !(subcollection in ['expenses', 'income', 'budgets', 'debts', 'lending', 'assets', 'gullak_config', 'gullak_transactions', 'notifications', 'audit_logs', 'profile'])
+        );
       }
       
-      // Allow users to read and write any deeply nested documents
+      // Read-only fallback for deeply nested documents (e.g. subcollections of subcollections)
       match /{document=**} {
-        allow read, write: if isOwner(userId);
+        allow read: if isOwner(userId);
       }
     }
 
