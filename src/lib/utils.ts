@@ -2,6 +2,7 @@ import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
 import { format, formatDistanceToNow, isToday, isYesterday } from "date-fns";
 import { Timestamp } from "firebase/firestore";
+import { DateInput, toSafeDate, toFirestoreTimestamp } from "./date-utils";
 
 // ─── Tailwind Class Merger ───────────────────────────────
 export function cn(...inputs: ClassValue[]) {
@@ -31,30 +32,34 @@ export function formatCompactNumber(num: number): string {
 }
 
 // ─── Date Formatters ─────────────────────────────────────
-export function formatDate(date: Date | Timestamp): string {
-  const d = date instanceof Timestamp ? date.toDate() : date;
+export function formatDate(date: DateInput): string {
+  const d = toSafeDate(date);
+  if (!d) return "—";
   if (isToday(d)) return `Today, ${format(d, "h:mm a")}`;
   if (isYesterday(d)) return `Yesterday, ${format(d, "h:mm a")}`;
   return format(d, "MMM d, yyyy");
 }
 
-export function formatDateShort(date: Date | Timestamp): string {
-  const d = date instanceof Timestamp ? date.toDate() : date;
+export function formatDateShort(date: DateInput): string {
+  const d = toSafeDate(date);
+  if (!d) return "—";
   return format(d, "MMM d");
 }
 
-export function formatDateFull(date: Date | Timestamp): string {
-  const d = date instanceof Timestamp ? date.toDate() : date;
+export function formatDateFull(date: DateInput): string {
+  const d = toSafeDate(date);
+  if (!d) return "—";
   return format(d, "MMMM d, yyyy");
 }
 
-export function formatRelativeTime(date: Date | Timestamp): string {
-  const d = date instanceof Timestamp ? date.toDate() : date;
+export function formatRelativeTime(date: DateInput): string {
+  const d = toSafeDate(date);
+  if (!d) return "—";
   return formatDistanceToNow(d, { addSuffix: true });
 }
 
-export function toFirestoreDate(date: Date): Timestamp {
-  return Timestamp.fromDate(date);
+export function toFirestoreDate(date: DateInput): Timestamp | null {
+  return toFirestoreTimestamp(date);
 }
 
 // ─── Percentage Calculator ───────────────────────────────
@@ -107,7 +112,11 @@ export function getCurrentMonth(): string {
 
 export function getMonthLabel(month: string): string {
   const [year, m] = month.split("-");
-  const date = new Date(parseInt(year), parseInt(m) - 1);
+  const yNum = Number.parseInt(year, 10);
+  const mNum = Number.parseInt(m, 10);
+  if (!Number.isFinite(yNum) || !Number.isFinite(mNum)) return month || "—";
+  const date = new Date(yNum, mNum - 1);
+  if (Number.isNaN(date.getTime())) return month || "—";
   return format(date, "MMMM yyyy");
 }
 

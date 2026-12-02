@@ -31,6 +31,7 @@ import { format } from "date-fns";
 import { CalendarIcon, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Timestamp } from "firebase/firestore";
+import { toSafeDate } from "@/lib/date-utils";
 
 interface DebtFormProps {
   open: boolean;
@@ -84,8 +85,8 @@ export function DebtForm({
         setValue("interestRate", initialData.interestRate || 0);
         setValue("interestType", initialData.interestType || "simple");
         setValue("repaymentFrequency", initialData.repaymentFrequency || "monthly");
-        setValue("date", initialData.date instanceof Timestamp ? initialData.date.toDate() : initialData.date);
-        setValue("dueDate", initialData.dueDate instanceof Timestamp ? initialData.dueDate.toDate() : initialData.dueDate);
+        setValue("date", toSafeDate(initialData.date) ?? (undefined as any));
+        setValue("dueDate", toSafeDate(initialData.dueDate) ?? (undefined as any));
       } else {
         reset({
           debtName: "",

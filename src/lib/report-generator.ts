@@ -3,6 +3,7 @@ import * as XLSX from "xlsx";
 import { format } from "date-fns";
 import { Expense, Income } from "@/types";
 import { formatCurrency } from "./utils";
+import { formatSafeDate } from "./date-utils";
 
 interface ExportData {
   userName: string;
@@ -39,7 +40,7 @@ export function exportExcel(data: ExportData) {
   // Sheet 2: Expenses Details
   const expenseHeaders = [["Date", "Category", "Amount (INR)", "Notes"]];
   const expenseRows = data.expenses.map((e) => [
-    format(e.date.toDate(), "yyyy-MM-dd HH:mm"),
+    formatSafeDate(e.date, "yyyy-MM-dd HH:mm"),
     e.category,
     e.amount,
     e.notes || "",
@@ -50,7 +51,7 @@ export function exportExcel(data: ExportData) {
   // Sheet 3: Incomes Details
   const incomeHeaders = [["Date", "Source", "Amount (INR)", "Notes"]];
   const incomeRows = data.incomes.map((i) => [
-    format(i.date.toDate(), "yyyy-MM-dd HH:mm"),
+    formatSafeDate(i.date, "yyyy-MM-dd HH:mm"),
     i.source,
     i.amount,
     i.notes || "",
@@ -137,7 +138,7 @@ export function exportPDF(data: ExportData) {
   const limitCount = Math.min(data.expenses.length, 15);
   for (let i = 0; i < limitCount; i++) {
     const exp = data.expenses[i];
-    doc.text(format(exp.date.toDate(), "yyyy-MM-dd"), 14, currentY);
+    doc.text(formatSafeDate(exp.date, "yyyy-MM-dd"), 14, currentY);
     doc.text(exp.category, 50, currentY);
     doc.text((exp.notes || "").substring(0, 35), 90, currentY);
     doc.text(`-${formatCurrency(exp.amount)}`, 170, currentY);

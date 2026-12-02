@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useAuthStore } from "@/stores/auth-store";
 import { onSnapshotListener, deleteDocument, updateDocument, getDocuments } from "@/lib/firebase/firestore";
 import { formatCurrency, calculatePercentage, getCurrentMonth, getMonthLabel } from "@/lib/utils";
+import { toSafeDate } from "@/lib/date-utils";
 import { Budget } from "@/types";
 import { EXPENSE_CATEGORIES } from "@/lib/constants";
 import { PageHeader } from "@/components/shared/page-header";
@@ -73,7 +74,8 @@ export default function BudgetsPage() {
       // 1. Get all expenses for current month
       const allExpenses = await getDocuments(user.uid, "expenses");
       const currentMonthExpenses = allExpenses.filter((exp: any) => {
-        return format(exp.date.toDate(), "yyyy-MM") === selectedMonth;
+        const expDate = toSafeDate(exp.date);
+        return expDate ? format(expDate, "yyyy-MM") === selectedMonth : false;
       });
 
       // 2. Loop and update each budget limit spent total

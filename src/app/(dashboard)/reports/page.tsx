@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useAuthStore } from "@/stores/auth-store";
 import { onSnapshotListener } from "@/lib/firebase/firestore";
 import { formatCurrency } from "@/lib/utils";
+import { toSafeDate, formatSafeDate } from "@/lib/date-utils";
 import { exportPDF, exportExcel } from "@/lib/report-generator";
 import { Expense, Income } from "@/types";
 import { PageHeader } from "@/components/shared/page-header";
@@ -67,13 +68,13 @@ export default function ReportsPage() {
 
   // Filters list according to selected date range
   const filteredExpenses = expenses.filter((e) => {
-    const txDate = e.date.toDate();
-    return isWithinInterval(txDate, { start: dateRange.from, end: dateRange.to });
+    const txDate = toSafeDate(e.date);
+    return txDate ? isWithinInterval(txDate, { start: dateRange.from, end: dateRange.to }) : false;
   });
 
   const filteredIncomes = incomes.filter((i) => {
-    const txDate = i.date.toDate();
-    return isWithinInterval(txDate, { start: dateRange.from, end: dateRange.to });
+    const txDate = toSafeDate(i.date);
+    return txDate ? isWithinInterval(txDate, { start: dateRange.from, end: dateRange.to }) : false;
   });
 
   // Calculation metrics
@@ -280,7 +281,7 @@ export default function ReportsPage() {
                       {/* Render incomes */}
                       {filteredIncomes.map((inc) => (
                         <tr key={inc.id} className="hover:bg-accent/30 print:hover:bg-transparent">
-                          <td className="p-3 text-muted-foreground">{format(inc.date.toDate(), "yyyy-MM-dd")}</td>
+                          <td className="p-3 text-muted-foreground">{formatSafeDate(inc.date, "yyyy-MM-dd")}</td>
                           <td className="p-3"><Badge className="bg-emerald-500/15 text-emerald-500 border-none hover:bg-emerald-500/20 text-[9px] px-1 py-0 select-none">Inflow</Badge></td>
                           <td className="p-3 font-semibold capitalize">{inc.source}</td>
                           <td className="p-3 text-muted-foreground max-w-[140px] truncate">{inc.notes || "-"}</td>
@@ -290,7 +291,7 @@ export default function ReportsPage() {
                       {/* Render expenses */}
                       {filteredExpenses.map((exp) => (
                         <tr key={exp.id} className="hover:bg-accent/30 print:hover:bg-transparent">
-                          <td className="p-3 text-muted-foreground">{format(exp.date.toDate(), "yyyy-MM-dd")}</td>
+                          <td className="p-3 text-muted-foreground">{formatSafeDate(exp.date, "yyyy-MM-dd")}</td>
                           <td className="p-3"><Badge className="bg-primary/10 text-primary border-none hover:bg-primary/15 text-[9px] px-1 py-0 select-none">Outflow</Badge></td>
                           <td className="p-3 font-semibold capitalize">{exp.category}</td>
                           <td className="p-3 text-muted-foreground max-w-[140px] truncate">{exp.notes || "-"}</td>

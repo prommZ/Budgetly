@@ -32,6 +32,7 @@ import { format } from "date-fns";
 import { CalendarIcon, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Timestamp } from "firebase/firestore";
+import { DateInput, toSafeDate } from "@/lib/date-utils";
 
 interface IncomeFormProps {
   open: boolean;
@@ -40,7 +41,7 @@ interface IncomeFormProps {
   initialData?: {
     amount: number;
     source: string;
-    date: Date;
+    date: DateInput;
     notes: string;
   };
   onSuccess?: () => void;
@@ -79,7 +80,7 @@ export function IncomeForm({
       if (initialData) {
         setValue("amount", initialData.amount);
         setValue("source", initialData.source as any);
-        setValue("date", initialData.date);
+        setValue("date", toSafeDate(initialData.date) ?? (undefined as any));
         setValue("notes", initialData.notes || "");
       } else {
         reset({

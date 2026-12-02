@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useAuthStore } from "@/stores/auth-store";
 import { onSnapshotListener } from "@/lib/firebase/firestore";
 import { formatCurrency, cn } from "@/lib/utils";
+import { toSafeDate } from "@/lib/date-utils";
 import { Expense, Income, Debt, Lend, Asset } from "@/types";
 import { EXPENSE_CATEGORIES } from "@/lib/constants";
 import { PageHeader } from "@/components/shared/page-header";
@@ -183,14 +184,14 @@ export default function AnalyticsPage() {
       // Income & Expenses in this specific interval (for individual trend tabs)
       const intervalInc = incomes
         .filter((inc) => {
-          const d = inc.date?.toDate();
+          const d = toSafeDate(inc.date);
           return d && d >= interval.start && d <= interval.end;
         })
         .reduce((sum, inc) => sum + inc.amount, 0);
 
       const intervalExp = expenses
         .filter((exp) => {
-          const d = exp.date?.toDate();
+          const d = toSafeDate(exp.date);
           return d && d >= interval.start && d <= interval.end;
         })
         .reduce((sum, exp) => sum + exp.amount, 0);
@@ -203,16 +204,19 @@ export default function AnalyticsPage() {
       let interest = 0;
 
       debts.forEach((debt) => {
-        const dDate = debt.date?.toDate();
+        const dDate = toSafeDate(debt.date);
         if (dDate && dDate <= interval.end) {
           borrowed += debt.amount;
 
           const reps = debt.repayments || [];
           repaid += reps
-            .filter((r) => r.date?.toDate() <= interval.end)
+            .filter((r) => {
+              const rDate = toSafeDate(r.date);
+              return rDate !== null && rDate <= interval.end;
+            })
             .reduce((sum, r) => sum + r.amount, 0);
 
-          const dDue = debt.dueDate?.toDate() || dDate;
+          const dDue = toSafeDate(debt.dueDate) || dDate;
           const endCalc = dDue < interval.end ? dDue : interval.end;
           const durationInDays = differenceInDays(endCalc, dDate);
           if (durationInDays > 0) {
@@ -235,16 +239,19 @@ export default function AnalyticsPage() {
       let interestEarned = 0;
 
       lending.forEach((lend) => {
-        const lDate = lend.date?.toDate();
+        const lDate = toSafeDate(lend.date);
         if (lDate && lDate <= interval.end) {
           lent += lend.amount;
 
           const reps = lend.repayments || [];
           returned += reps
-            .filter((r) => r.date?.toDate() <= interval.end)
+            .filter((r) => {
+              const rDate = toSafeDate(r.date);
+              return rDate !== null && rDate <= interval.end;
+            })
             .reduce((sum, r) => sum + r.amount, 0);
 
-          const lDue = lend.returnDate?.toDate() || lDate;
+          const lDue = toSafeDate(lend.returnDate) || lDate;
           const endCalc = lDue < interval.end ? lDue : interval.end;
           const durationInDays = differenceInDays(endCalc, lDate);
           if (durationInDays > 0) {
@@ -264,7 +271,7 @@ export default function AnalyticsPage() {
       // Assets portfolio value up to interval end
       const intervalAssetsValue = assets
         .filter((a) => {
-          const d = a.purchaseDate?.toDate();
+          const d = toSafeDate(a.purchaseDate);
           return d && d <= interval.end;
         })
         .reduce((sum, a) => sum + a.currentValue, 0);
@@ -272,7 +279,7 @@ export default function AnalyticsPage() {
       // Gullak savings balance up to interval end
       const intervalGullakSavings = gullakTransactions
         .filter((gt) => {
-          const d = gt.date?.toDate();
+          const d = toSafeDate(gt.date);
           return d && d <= interval.end && !gt.isDeleted;
         })
         .reduce((sum, gt) => {
@@ -282,14 +289,14 @@ export default function AnalyticsPage() {
       // Cumulative incomes and expenses up to interval end (for historical net liquid cash trend)
       const cumulativeIncome = incomes
         .filter((inc) => {
-          const d = inc.date?.toDate();
+          const d = toSafeDate(inc.date);
           return d && d <= interval.end;
         })
         .reduce((sum, inc) => sum + inc.amount, 0);
 
       const cumulativeExpense = expenses
         .filter((exp) => {
-          const d = exp.date?.toDate();
+          const d = toSafeDate(exp.date);
           return d && d <= interval.end;
         })
         .reduce((sum, exp) => sum + exp.amount, 0);
@@ -328,7 +335,9 @@ export default function AnalyticsPage() {
   const getHighestExpenseDay = () => {
     if (expenses.length === 0) return "No data";
     const dayTotals = expenses.reduce((acc, exp) => {
-      const dayStr = format(exp.date.toDate(), "yyyy-MM-dd");
+      const d = toSafeDate(exp.date);
+      if (!d) return acc;
+      const dayStr = format(d, "yyyy-MM-dd");
       acc[dayStr] = (acc[dayStr] || 0) + exp.amount;
       return acc;
     }, {} as Record<string, number>);
@@ -339,7 +348,10 @@ export default function AnalyticsPage() {
 
   const getAverageDailyExpense = () => {
     if (expenses.length === 0) return 0;
-    const dates = expenses.map((e) => format(e.date.toDate(), "yyyy-MM-dd"));
+    const dates = expenses
+      .map((e) => toSafeDate(e.date))
+      .filter((d): d is Date => d !== null)
+      .map((d) => format(d, "yyyy-MM-dd"));
     const uniqueDaysCount = new Set(dates).size || 1;
     return Math.round(totalExpense / uniqueDaysCount);
   };
@@ -350,7 +362,8 @@ export default function AnalyticsPage() {
   const totalOutstandingDebt = debts.reduce((sum, d) => {
     const P = d.amount;
     const R = d.interestRate || 0;
-    const elapsedYears = differenceInDays(new Date(), d.date.toDate()) / 365.25;
+    const dDate = toSafeDate(d.date);
+    const elapsedYears = dDate ? differenceInDays(new Date(), dDate) / 365.25 : 0;
     const interest = d.interestType === "compound"
       ? P * Math.pow(1 + R / 100, Math.max(0, elapsedYears)) - P
       : P * (R / 100) * Math.max(0, elapsedYears);
@@ -363,7 +376,8 @@ export default function AnalyticsPage() {
   const totalOutstandingLending = lending.reduce((sum, l) => {
     const P = l.amount;
     const R = l.interestRate || 0;
-    const elapsedYears = differenceInDays(new Date(), l.date.toDate()) / 365.25;
+    const lDate = toSafeDate(l.date);
+    const elapsedYears = lDate ? differenceInDays(new Date(), lDate) / 365.25 : 0;
     const interest = l.interestType === "compound"
       ? P * Math.pow(1 + R / 100, Math.max(0, elapsedYears)) - P
       : P * (R / 100) * Math.max(0, elapsedYears);

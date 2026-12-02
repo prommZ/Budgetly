@@ -7,6 +7,7 @@ import { useSearchParams } from "next/navigation";
 import { useAuthStore } from "@/stores/auth-store";
 import { onSnapshotListener, addDocument, updateDocument, deleteDocument, addAuditLog } from "@/lib/firebase/firestore";
 import { formatCurrency, cn } from "@/lib/utils";
+import { toSafeDate, toSafeMillis, formatSafeDate, compareDatesAsc, compareDatesDesc } from "@/lib/date-utils";
 import { PageHeader } from "@/components/shared/page-header";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -392,7 +393,7 @@ function GullakContent() {
       (docs) => {
         setTransactions(
           (docs as GullakTransaction[]).sort(
-            (a, b) => b.date.toMillis() - a.date.toMillis()
+            (a, b) => compareDatesDesc(a.date, b.date)
           )
         );
       }
@@ -447,7 +448,8 @@ function GullakContent() {
     }
 
     if (isLockedCurrently) {
-      if (!lockDate || (gullak.lockedUntil && isBefore(lockDate, gullak.lockedUntil.toDate()))) {
+      const currentLockDate = toSafeDate(gullak.lockedUntil);
+      if (!lockDate || (currentLockDate && isBefore(lockDate, currentLockDate))) {
         toast.error("Cannot shorten or remove an active savings lock. You can only extend it!");
         return;
       }
@@ -499,7 +501,8 @@ function GullakContent() {
     const configId = (gullak as any).id;
     if (!configId) return;
 
-    const isLockedCurrently = !!(gullak.lockedUntil && isAfter(gullak.lockedUntil.toDate(), new Date()));
+    const currentLockDate = toSafeDate(gullak.lockedUntil);
+    const isLockedCurrently = !!(currentLockDate && isAfter(currentLockDate, new Date()));
 
     // Safe Double verification path for locked emergency withdrawals
     if (actionType === "withdrawal" && isLockedCurrently) {
@@ -725,7 +728,7 @@ function GullakContent() {
     setEditTx(tx);
     setEditAmount(tx.amount.toString());
     setEditNotes(tx.notes);
-    setEditDate(tx.date.toDate());
+    setEditDate(toSafeDate(tx.date) || new Date());
     setEditOpen(true);
   };
 
@@ -919,10 +922,11 @@ function GullakContent() {
   // Core Calculations & Teddy State Parameters Generator
   const progressPercent = gullak.goalAmount > 0 ? Math.min(100, Math.round((gullak.currentSavings / gullak.goalAmount) * 100)) : 0;
   const remainingGoal = Math.max(0, gullak.goalAmount - gullak.currentSavings);
-  const isLockedCurrently = !!(gullak.lockedUntil && isAfter(gullak.lockedUntil.toDate(), new Date()));
+  const lockedUntilDate = toSafeDate(gullak.lockedUntil);
+  const isLockedCurrently = !!(lockedUntilDate && isAfter(lockedUntilDate, new Date()));
 
   // Goal Timeline Calculations
-  const startDay = gullak.goalStartDate ? gullak.goalStartDate.toDate() : new Date(now - 5 * 24 * 60 * 60 * 1000);
+  const startDay = toSafeDate(gullak.goalStartDate) ?? new Date(now - 5 * 24 * 60 * 60 * 1000);
   const totalMonths = (gullak.targetDuration ?? 12) + (gullak.targetDelay ?? 0);
   const expectedCompletion = new Date(startDay);
   expectedCompletion.setMonth(expectedCompletion.getMonth() + totalMonths);
@@ -940,7 +944,7 @@ function GullakContent() {
   }
 
   // Real-time Modal Timeline Calculations
-  const modalStartDay = gullak.goalStartDate ? gullak.goalStartDate.toDate() : new Date();
+  const modalStartDay = toSafeDate(gullak.goalStartDate) ?? new Date();
   const modalTotalMonths = (Number(durationVal) || 12) + (Number(delayVal) || 0);
   const modalExpectedCompletion = new Date(modalStartDay);
   modalExpectedCompletion.setMonth(modalExpectedCompletion.getMonth() + modalTotalMonths);
@@ -962,13 +966,21 @@ function GullakContent() {
 
   const nowMillis = now;
   const sevenDaysAgo = nowMillis - 7 * 24 * 60 * 60 * 1000;
-  const recentWithdrawalsCount = transactions.filter(
-    (t) => t.type === "withdrawal" && !t.isDeleted && t.date.toMillis() >= sevenDaysAgo
-  ).length;
+  const recentWithdrawalsCount = transactions.filter((t) => {
+    const ms = toSafeMillis(t.date);
+    return t.type === "withdrawal" && !t.isDeleted && ms !== null && ms >= sevenDaysAgo;
+  }).length;
 
-  const largeWithdrawalPenalty = transactions.some(
-    (t) => t.type === "withdrawal" && !t.isDeleted && t.date.toMillis() >= sevenDaysAgo && (t.amount > 5000 || (gullak.goalAmount > 0 && t.amount >= gullak.goalAmount * 0.2))
-  );
+  const largeWithdrawalPenalty = transactions.some((t) => {
+    const ms = toSafeMillis(t.date);
+    return (
+      t.type === "withdrawal" &&
+      !t.isDeleted &&
+      ms !== null &&
+      ms >= sevenDaysAgo &&
+      (t.amount > 5000 || (gullak.goalAmount > 0 && t.amount >= gullak.goalAmount * 0.2))
+    );
+  });
 
   // HP = Base 50 + Savings progress bonus + locked security bonus - recent withdrawal stress penalty - large withdrawal penalty
   let teddyHealth = 50 + Math.round(progressPercent / 2);
@@ -1079,7 +1091,7 @@ function GullakContent() {
 
   // Chronological running balance calculation (only on active non-deleted transactions)
   const activeTxs = transactions.filter((t) => !t.isDeleted);
-  const sortedOldToNew = [...activeTxs].sort((a, b) => a.date.toMillis() - b.date.toMillis());
+  const sortedOldToNew = [...activeTxs].sort((a, b) => compareDatesAsc(a.date, b.date));
   const computedTxs = sortedOldToNew.reduce<{
     list: (GullakTransaction & { runningBalance: number })[];
     savings: number;
@@ -1111,9 +1123,9 @@ function GullakContent() {
   // Sorting
   const displayTransactions = [...filteredList].sort((a, b) => {
     if (ledgerSort === "date-desc") {
-      return b.date.toMillis() - a.date.toMillis();
+      return compareDatesDesc(a.date, b.date);
     } else if (ledgerSort === "date-asc") {
-      return a.date.toMillis() - b.date.toMillis();
+      return compareDatesAsc(a.date, b.date);
     } else if (ledgerSort === "amount-desc") {
       return b.amount - a.amount;
     } else if (ledgerSort === "amount-asc") {
@@ -1253,7 +1265,7 @@ function GullakContent() {
             setGoalVal(gullak.goalAmount.toString());
             setDurationVal((gullak.targetDuration ?? 12).toString());
             setDelayVal((gullak.targetDelay ?? 0).toString());
-            setLockDate(gullak.lockedUntil ? gullak.lockedUntil.toDate() : null);
+            setLockDate(toSafeDate(gullak.lockedUntil));
             setGoalOpen(true);
           }} variant="outline" className="rounded-xl border-border bg-card shadow-sm w-full sm:w-auto">
             Setup Goal & Lock
@@ -1270,7 +1282,7 @@ function GullakContent() {
             <div className="absolute top-4 left-4 flex gap-2">
               {isLockedCurrently ? (
                 <Badge className="bg-red-500/10 text-red-400 border border-red-500/20 text-[9px] font-bold flex items-center gap-1">
-                  <Lock className="h-3 w-3" /> LOCKED UNTIL {format(gullak.lockedUntil!.toDate(), "MMM dd, yyyy")}
+                  <Lock className="h-3 w-3" /> LOCKED UNTIL {formatSafeDate(gullak.lockedUntil, "MMM dd, yyyy")}
                 </Badge>
               ) : (
                 <Badge className="bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-[9px] font-bold flex items-center gap-1">
@@ -1713,7 +1725,7 @@ function GullakContent() {
                             {tx.notes || "No notes provided."}
                           </p>
                           <span className="text-[9px] text-muted-foreground block mt-1">
-                            {format(tx.date.toDate(), "MMM dd, yyyy • hh:mm a")}
+                            {formatSafeDate(tx.date, "MMM dd, yyyy • hh:mm a")}
                           </span>
                         </div>
                       </div>
@@ -2024,7 +2036,7 @@ function GullakContent() {
                             EMERGENCY BYPASS AUTHORIZATION REQUIRED
                           </p>
                           <p className="text-[9px] leading-relaxed text-red-400/90 mt-0.5">
-                            Your savings vault is locked until {format(gullak.lockedUntil!.toDate(), "MMM dd, yyyy")}. To break the lock contract, verify your identity with your account password.
+                            Your savings vault is locked until {formatSafeDate(gullak.lockedUntil, "MMM dd, yyyy")}. To break the lock contract, verify your identity with your account password.
                           </p>
                         </div>
                       </div>
@@ -2238,7 +2250,7 @@ function GullakContent() {
               <div className="grid grid-cols-2 gap-4 border-b border-border/50 pb-3">
                 <div>
                   <span className="text-[10px] font-bold text-muted-foreground uppercase">Transaction Date</span>
-                  <p className="font-semibold text-foreground mt-0.5">{format(detailTx.date.toDate(), "MMMM dd, yyyy • hh:mm a")}</p>
+                  <p className="font-semibold text-foreground mt-0.5">{formatSafeDate(detailTx.date, "MMMM dd, yyyy • hh:mm a")}</p>
                 </div>
                 <div>
                   <span className="text-[10px] font-bold text-muted-foreground uppercase">Running Balance</span>
@@ -2252,7 +2264,7 @@ function GullakContent() {
               {detailTx.updatedAt && (
                 <div>
                   <span className="text-[10px] font-bold text-muted-foreground uppercase">Last Updated</span>
-                  <p className="font-semibold text-foreground mt-0.5">{format(detailTx.updatedAt.toDate(), "MMMM dd, yyyy • hh:mm a")}</p>
+                  <p className="font-semibold text-foreground mt-0.5">{formatSafeDate(detailTx.updatedAt, "MMMM dd, yyyy • hh:mm a")}</p>
                 </div>
               )}
             </div>

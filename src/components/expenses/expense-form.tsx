@@ -33,6 +33,7 @@ import { format } from "date-fns";
 import { CalendarIcon, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Timestamp } from "firebase/firestore";
+import { DateInput, toSafeDate } from "@/lib/date-utils";
 
 interface ExpenseFormProps {
   open: boolean;
@@ -41,7 +42,7 @@ interface ExpenseFormProps {
   initialData?: {
     amount: number;
     category: string;
-    date: Date;
+    date: DateInput;
     notes: string;
   };
   onSuccess?: () => void;
@@ -80,7 +81,7 @@ export function ExpenseForm({
       if (initialData) {
         setValue("amount", initialData.amount);
         setValue("category", initialData.category as any);
-        setValue("date", initialData.date);
+        setValue("date", toSafeDate(initialData.date) ?? (undefined as any));
         setValue("notes", initialData.notes || "");
       } else {
         reset({

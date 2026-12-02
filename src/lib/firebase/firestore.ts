@@ -20,6 +20,7 @@ import {
 import { db } from "./config";
 import { syncQueue } from "./sync-queue";
 import { useNetworkStore } from "@/stores/network-store";
+import { normalizeDocumentDates, rehydrateTimestamps } from "@/lib/date-utils";
 
 // Registry for active snapshot listeners so we can re-trigger UI updates when offline queue changes
 interface ActiveListener {
@@ -54,20 +55,23 @@ export function applyQueueOverrides(uid: string, collectionName: string, items: 
 
   // Apply queued changes sequentially
   for (const op of relevantOps) {
+    const hydratedOpData = rehydrateTimestamps(op.data);
     if (op.action === "add") {
-      result.unshift({
-        id: op.id,
-        ...op.data,
-        isPending: true, // Optimistic flag to render pending badge
-      });
+      result.unshift(
+        normalizeDocumentDates({
+          id: op.id,
+          ...hydratedOpData,
+          isPending: true, // Optimistic flag to render pending badge
+        })
+      );
     } else if (op.action === "update") {
       result = result.map((item) => {
         if (item.id === op.docId || item.id === op.id) {
-          return {
+          return normalizeDocumentDates({
             ...item,
-            ...op.data,
+            ...hydratedOpData,
             isPending: true,
-          };
+          });
         }
         return item;
       });
@@ -90,6 +94,7 @@ export async function addDocument(
   collectionName: string,
   data: DocumentData
 ) {
+  const sanitizedData = rehydrateTimestamps(data);
   const store = useNetworkStore.getState();
   if (!store.isOnline) {
     // Client is offline, write to local sync queue instead
@@ -97,7 +102,7 @@ export async function addDocument(
       action: "add",
       collectionName,
       data: {
-        ...data,
+        ...sanitizedData,
         createdAt: Timestamp.now(),
       },
     });
@@ -108,7 +113,7 @@ export async function addDocument(
   try {
     const colRef = getCollectionRef(uid, collectionName);
     const docRef = await addDoc(colRef, {
-      ...data,
+      ...sanitizedData,
       createdAt: Timestamp.now(),
     });
     return docRef.id;
@@ -126,6 +131,7 @@ export async function setDocument(
   data: DocumentData,
   merge: boolean = true
 ) {
+  const sanitizedData = rehydrateTimestamps(data);
   const store = useNetworkStore.getState();
   if (!store.isOnline) {
     // Record an add/set action to play back when connection restored
@@ -133,7 +139,7 @@ export async function setDocument(
       action: "add",
       collectionName,
       docId,
-      data,
+      data: sanitizedData,
     });
     notifyQueueChanged(uid);
     return;
@@ -141,7 +147,7 @@ export async function setDocument(
 
   try {
     const docRef = doc(db, "users", uid, collectionName, docId);
-    await setDoc(docRef, data, { merge });
+    await setDoc(docRef, sanitizedData, { merge });
   } catch (err) {
     console.error(`Error in setDocument inside ${collectionName}:`, err);
     throw new Error(`Failed to save record to ${collectionName}.`);
@@ -155,6 +161,7 @@ export async function updateDocument(
   docId: string,
   data: Partial<DocumentData>
 ) {
+  const sanitizedData = rehydrateTimestamps(data);
   const store = useNetworkStore.getState();
   if (!store.isOnline) {
     if (docId.startsWith("temp-")) {
@@ -165,7 +172,7 @@ export async function updateDocument(
             ...op,
             data: {
               ...op.data,
-              ...data,
+              ...sanitizedData,
             },
           };
         }
@@ -177,7 +184,7 @@ export async function updateDocument(
         action: "update",
         collectionName,
         docId,
-        data,
+        data: sanitizedData,
       });
     }
     notifyQueueChanged(uid);
@@ -186,7 +193,7 @@ export async function updateDocument(
 
   try {
     const docRef = doc(db, "users", uid, collectionName, docId);
-    await updateDoc(docRef, { ...data, updatedAt: Timestamp.now() });
+    await updateDoc(docRef, { ...sanitizedData, updatedAt: Timestamp.now() });
   } catch (err) {
     console.error(`Error in updateDocument inside ${collectionName}:`, err);
     throw new Error(`Failed to update record in ${collectionName}.`);
@@ -236,7 +243,7 @@ export async function getDocument(
     const docRef = doc(db, "users", uid, collectionName, docId);
     const docSnap = await getDoc(docRef);
     if (docSnap.exists()) {
-      return { id: docSnap.id, ...docSnap.data() };
+      return normalizeDocumentDates({ id: docSnap.id, ...docSnap.data() });
     }
     return null;
   } catch (err) {
@@ -255,7 +262,9 @@ export async function getDocuments(
     const colRef = getCollectionRef(uid, collectionName);
     const q = query(colRef, ...constraints);
     const snapshot = await getDocs(q);
-    const data = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+    const data = snapshot.docs.map((doc) =>
+      normalizeDocumentDates({ id: doc.id, ...doc.data() })
+    );
     return applyQueueOverrides(uid, collectionName, data);
   } catch (err) {
     console.error(`Error in getDocuments inside ${collectionName}:`, err);
@@ -284,7 +293,9 @@ export function onSnapshotListener(
   const unsub = onSnapshot(
     q,
     (snapshot) => {
-      const data = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+      const data = snapshot.docs.map((doc) =>
+        normalizeDocumentDates({ id: doc.id, ...doc.data() })
+      );
       listenerObj.latestRawData = data;
       
       const overriddenData = applyQueueOverrides(uid, collectionName, data);
@@ -307,7 +318,7 @@ export async function getUserProfile(uid: string) {
     const docRef = doc(db, "users", uid, "profile", "data");
     const docSnap = await getDoc(docRef);
     if (docSnap.exists()) {
-      return docSnap.data();
+      return normalizeDocumentDates(docSnap.data());
     }
     return null;
   } catch (err) {
@@ -318,9 +329,10 @@ export async function getUserProfile(uid: string) {
 
 // ─── Set User Profile ────────────────────────────────────
 export async function setUserProfile(uid: string, data: DocumentData) {
+  const sanitizedData = rehydrateTimestamps(data);
   const store = useNetworkStore.getState();
   if (!store.isOnline) {
-    localStorage.setItem("cachedProfile", JSON.stringify({ ...data, profileCompleted: true }));
+    localStorage.setItem("cachedProfile", JSON.stringify({ ...sanitizedData, profileCompleted: true }));
     localStorage.setItem("profileCompleted", "true");
 
     let queue = syncQueue.getQueue(uid);
@@ -330,7 +342,7 @@ export async function setUserProfile(uid: string, data: DocumentData) {
     syncQueue.enqueue(uid, {
       action: "set_profile",
       collectionName: "profile",
-      data,
+      data: sanitizedData,
     });
     
     notifyQueueChanged(uid);
@@ -339,7 +351,7 @@ export async function setUserProfile(uid: string, data: DocumentData) {
 
   try {
     const docRef = doc(db, "users", uid, "profile", "data");
-    await setDoc(docRef, { ...data, updatedAt: Timestamp.now() }, { merge: true });
+    await setDoc(docRef, { ...sanitizedData, updatedAt: Timestamp.now() }, { merge: true });
   } catch (err) {
     console.error("Error in setUserProfile:", err);
     throw new Error("Failed to save user profile configuration.");

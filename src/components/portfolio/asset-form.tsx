@@ -25,6 +25,7 @@ import { format } from "date-fns";
 import { CalendarIcon, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Timestamp } from "firebase/firestore";
+import { DateInput, toSafeDate } from "@/lib/date-utils";
 
 interface AssetFormProps {
   open: boolean;
@@ -35,8 +36,8 @@ interface AssetFormProps {
     category: "mutual_fund" | "direct_stock" | "gov_bond" | "lic_policy" | "fixed_deposit" | "gold" | "digital_gold" | "etf" | "ppf" | "nps" | "savings_account" | "custom";
     investmentAmount: number;
     currentValue: number;
-    purchaseDate: Date;
-    maturityDate?: Date | null;
+    purchaseDate: DateInput;
+    maturityDate?: DateInput;
     riskLevel: "low" | "medium" | "high";
     notes: string;
   };
@@ -81,8 +82,8 @@ export function AssetForm({
         setValue("category", initialData.category || "mutual_fund");
         setValue("investmentAmount", initialData.investmentAmount);
         setValue("currentValue", initialData.currentValue);
-        setValue("purchaseDate", initialData.purchaseDate || new Date());
-        setValue("maturityDate", initialData.maturityDate || null);
+        setValue("purchaseDate", toSafeDate(initialData.purchaseDate) ?? (undefined as any));
+        setValue("maturityDate", toSafeDate(initialData.maturityDate));
         setValue("riskLevel", initialData.riskLevel || "medium");
         setValue("notes", initialData.notes || "");
       } else {

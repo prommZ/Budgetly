@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useAuthStore } from "@/stores/auth-store";
 import { onSnapshotListener, Timestamp } from "@/lib/firebase/firestore";
 import { formatCurrency, cn } from "@/lib/utils";
+import { toSafeDate } from "@/lib/date-utils";
 import { Expense, Income, Debt } from "@/types";
 import { PageHeader } from "@/components/shared/page-header";
 import { Button } from "@/components/ui/button";
@@ -132,7 +133,8 @@ export default function CalendarPage() {
   const getTransactionsForDay = (date: Date) => {
     // 1. Filter expenses
     const dayExpenses = expenses.filter((e) => {
-      if (!isSameDay(e.date.toDate(), date)) return false;
+      const eDate = toSafeDate(e.date);
+      if (!eDate || !isSameDay(eDate, date)) return false;
       if (selectedType !== "all" && selectedType !== "expense") return false;
       if (selectedCategory !== "all" && e.category !== selectedCategory) return false;
       if (searchQuery) {
@@ -146,7 +148,8 @@ export default function CalendarPage() {
 
     // 2. Filter incomes
     const dayIncomes = incomes.filter((i) => {
-      if (!isSameDay(i.date.toDate(), date)) return false;
+      const iDate = toSafeDate(i.date);
+      if (!iDate || !isSameDay(iDate, date)) return false;
       if (selectedType !== "all" && selectedType !== "income") return false;
       if (selectedCategory !== "all" && i.source !== selectedCategory) return false;
       if (searchQuery) {
@@ -187,14 +190,16 @@ export default function CalendarPage() {
         debts.forEach((d) => {
           if (d.status !== "pending") return;
 
-          const startDate = d.date.toDate();
+          const startDate = toSafeDate(d.date);
+          const dueDate = toSafeDate(d.dueDate);
+          if (!startDate || !dueDate) return;
           const repaymentsList = d.repayments || [];
 
           // Calculate next payment date
           let nextPaymentDate = startDate;
           if (repaymentsList.length > 0) {
-            const lastRepayDate = repaymentsList[repaymentsList.length - 1].date.toDate();
-            nextPaymentDate = lastRepayDate;
+            const lastRepayDate = toSafeDate(repaymentsList[repaymentsList.length - 1].date);
+            if (lastRepayDate) nextPaymentDate = lastRepayDate;
           }
           if (d.repaymentFrequency === "daily") nextPaymentDate = addDays(nextPaymentDate, 1);
           else if (d.repaymentFrequency === "weekly") nextPaymentDate = addWeeks(nextPaymentDate, 1);
@@ -202,7 +207,7 @@ export default function CalendarPage() {
           else if (d.repaymentFrequency === "quarterly") nextPaymentDate = addMonths(nextPaymentDate, 3);
           else if (d.repaymentFrequency === "yearly") nextPaymentDate = addYears(nextPaymentDate, 1);
 
-          if (isSameDay(d.dueDate.toDate(), date)) {
+          if (isSameDay(dueDate, date)) {
             const matchesSearch = !searchQuery ||
               d.debtName.toLowerCase().includes(searchQuery.toLowerCase()) ||
               d.personName.toLowerCase().includes(searchQuery.toLowerCase());
@@ -221,7 +226,7 @@ export default function CalendarPage() {
             // Estimate EMI amount
             const P = d.amount;
             const R = d.interestRate || 0;
-            const endDate = d.dueDate.toDate();
+            const endDate = dueDate;
             const durationInDays = differenceInDays(endDate, startDate);
             const T = Math.max(0.01, durationInDays / 365.25);
             const interest =

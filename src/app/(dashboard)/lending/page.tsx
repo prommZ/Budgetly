@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { useAuthStore } from "@/stores/auth-store";
 import { onSnapshotListener, deleteDocument, updateDocument, addDocument } from "@/lib/firebase/firestore";
 import { formatCurrency } from "@/lib/utils";
+import { toSafeDate, formatSafeDate } from "@/lib/date-utils";
 import { Lend, Repayment } from "@/types";
 import { PageHeader } from "@/components/shared/page-header";
 import { EmptyState } from "@/components/shared/empty-state";
@@ -217,12 +218,12 @@ function LendingContent() {
   const calculateLendDetails = (lend: Lend) => {
     const P = lend.amount;
     const R = lend.interestRate || 0;
-    const startDate = lend.date.toDate();
-    const endDate = lend.returnDate.toDate();
+    const startDate = toSafeDate(lend.date);
+    const endDate = toSafeDate(lend.returnDate);
     const repaymentsList = lend.repayments || [];
 
     // T = duration in years
-    const durationInDays = differenceInDays(endDate, startDate);
+    const durationInDays = startDate && endDate ? differenceInDays(endDate, startDate) : 0;
     const T = Math.max(0.01, durationInDays / 365.25);
 
     // Interest calculations
@@ -257,16 +258,18 @@ function LendingContent() {
     const paymentsRemaining = Math.max(0, Math.ceil(outstandingBalance / emiAmount));
 
     // Next Payment Date estimate
-    let nextPaymentDate = startDate;
+    let nextPaymentDate: Date | null = startDate;
     if (repaymentsList.length > 0) {
-      const lastRepayDate = repaymentsList[repaymentsList.length - 1].date.toDate();
-      nextPaymentDate = lastRepayDate;
+      const lastRepayDate = toSafeDate(repaymentsList[repaymentsList.length - 1].date);
+      if (lastRepayDate) nextPaymentDate = lastRepayDate;
     }
-    if (lend.repaymentFrequency === "daily") nextPaymentDate = addDays(nextPaymentDate, 1);
-    else if (lend.repaymentFrequency === "weekly") nextPaymentDate = addWeeks(nextPaymentDate, 1);
-    else if (lend.repaymentFrequency === "monthly") nextPaymentDate = addMonths(nextPaymentDate, 1);
-    else if (lend.repaymentFrequency === "quarterly") nextPaymentDate = addMonths(nextPaymentDate, 3);
-    else if (lend.repaymentFrequency === "yearly") nextPaymentDate = addYears(nextPaymentDate, 1);
+    if (nextPaymentDate) {
+      if (lend.repaymentFrequency === "daily") nextPaymentDate = addDays(nextPaymentDate, 1);
+      else if (lend.repaymentFrequency === "weekly") nextPaymentDate = addWeeks(nextPaymentDate, 1);
+      else if (lend.repaymentFrequency === "monthly") nextPaymentDate = addMonths(nextPaymentDate, 1);
+      else if (lend.repaymentFrequency === "quarterly") nextPaymentDate = addMonths(nextPaymentDate, 3);
+      else if (lend.repaymentFrequency === "yearly") nextPaymentDate = addYears(nextPaymentDate, 1);
+    }
 
     return {
       principal: P,
@@ -311,13 +314,15 @@ function LendingContent() {
   };
 
   const getLendHeaderLabel = (lend: Lend) => {
-    const today = new Date();
-    const dueDate = lend.returnDate.toDate();
-    const days = differenceInDays(dueDate, today);
-
     if (lend.status === "received") {
       return { label: "Recovered", color: "text-emerald-500 bg-emerald-500/10 border-emerald-500/20" };
     }
+    const today = new Date();
+    const dueDate = toSafeDate(lend.returnDate);
+    if (!dueDate) {
+      return { label: "No due date", color: "text-muted-foreground bg-muted border-border" };
+    }
+    const days = differenceInDays(dueDate, today);
     if (days < 0) {
       return { label: `Overdue by ${Math.abs(days)} days`, color: "text-red-500 bg-red-500/10 border-red-500/20" };
     }
@@ -506,7 +511,7 @@ function LendingContent() {
                                     </div>
                                     <div className="flex justify-between text-muted-foreground">
                                       <span>Estimated Next Return:</span>
-                                      <span className="font-semibold text-foreground">{format(stats.nextPaymentDate, "MMM dd, yyyy")}</span>
+                                      <span className="font-semibold text-foreground">{formatSafeDate(stats.nextPaymentDate, "MMM dd, yyyy")}</span>
                                     </div>
                                     <div className="flex justify-between text-muted-foreground">
                                       <span>Outstanding Payments:</span>
@@ -544,7 +549,7 @@ function LendingContent() {
                                                 +{formatCurrency(repay.amount)}
                                               </span>
                                               <span className="text-[10px] text-muted-foreground">
-                                                {format(repay.date.toDate(), "MMM dd, yyyy")}
+                                                {formatSafeDate(repay.date, "MMM dd, yyyy")}
                                               </span>
                                             </div>
                                             <p className="text-[10px] text-muted-foreground mt-0.5 leading-relaxed">
@@ -612,8 +617,8 @@ function LendingContent() {
                 interestRate: selectedLend.interestRate || 0,
                 interestType: selectedLend.interestType || "none",
                 repaymentFrequency: selectedLend.repaymentFrequency || "monthly",
-                date: selectedLend.date.toDate(),
-                returnDate: selectedLend.returnDate.toDate(),
+                date: toSafeDate(selectedLend.date),
+                returnDate: toSafeDate(selectedLend.returnDate),
                 notes: selectedLend.notes,
               }
             : undefined

@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { useAuthStore } from "@/stores/auth-store";
 import { onSnapshotListener, deleteDocument, updateDocument, addDocument } from "@/lib/firebase/firestore";
 import { formatCurrency } from "@/lib/utils";
+import { toSafeDate, formatSafeDate } from "@/lib/date-utils";
 import { Debt, Repayment } from "@/types";
 import { PageHeader } from "@/components/shared/page-header";
 import { EmptyState } from "@/components/shared/empty-state";
@@ -226,12 +227,12 @@ function DebtsContent() {
   const calculateDebtDetails = (debt: Debt) => {
     const P = debt.amount;
     const R = debt.interestRate || 0;
-    const startDate = debt.date.toDate();
-    const endDate = debt.dueDate.toDate();
+    const startDate = toSafeDate(debt.date);
+    const endDate = toSafeDate(debt.dueDate);
     const repaymentsList = debt.repayments || [];
 
     // T = duration in years
-    const durationInDays = differenceInDays(endDate, startDate);
+    const durationInDays = startDate && endDate ? differenceInDays(endDate, startDate) : 0;
     const T = Math.max(0.01, durationInDays / 365.25);
 
     // Interest Amount
@@ -264,16 +265,18 @@ function DebtsContent() {
     const paymentsRemaining = Math.max(0, Math.ceil(outstandingBalance / emiAmount));
 
     // Next Payment Date estimate
-    let nextPaymentDate = startDate;
+    let nextPaymentDate: Date | null = startDate;
     if (repaymentsList.length > 0) {
-      const lastRepayDate = repaymentsList[repaymentsList.length - 1].date.toDate();
-      nextPaymentDate = lastRepayDate;
+      const lastRepayDate = toSafeDate(repaymentsList[repaymentsList.length - 1].date);
+      if (lastRepayDate) nextPaymentDate = lastRepayDate;
     }
-    if (debt.repaymentFrequency === "daily") nextPaymentDate = addDays(nextPaymentDate, 1);
-    else if (debt.repaymentFrequency === "weekly") nextPaymentDate = addWeeks(nextPaymentDate, 1);
-    else if (debt.repaymentFrequency === "monthly") nextPaymentDate = addMonths(nextPaymentDate, 1);
-    else if (debt.repaymentFrequency === "quarterly") nextPaymentDate = addMonths(nextPaymentDate, 3);
-    else if (debt.repaymentFrequency === "yearly") nextPaymentDate = addYears(nextPaymentDate, 1);
+    if (nextPaymentDate) {
+      if (debt.repaymentFrequency === "daily") nextPaymentDate = addDays(nextPaymentDate, 1);
+      else if (debt.repaymentFrequency === "weekly") nextPaymentDate = addWeeks(nextPaymentDate, 1);
+      else if (debt.repaymentFrequency === "monthly") nextPaymentDate = addMonths(nextPaymentDate, 1);
+      else if (debt.repaymentFrequency === "quarterly") nextPaymentDate = addMonths(nextPaymentDate, 3);
+      else if (debt.repaymentFrequency === "yearly") nextPaymentDate = addYears(nextPaymentDate, 1);
+    }
 
     return {
       principal: P,
@@ -288,8 +291,13 @@ function DebtsContent() {
       paymentsRemaining,
       nextPaymentDate,
       durationInDays,
-      isOverdue: isAfter(new Date(), endDate) && outstandingBalance > 0,
-      isUpcoming: isBefore(new Date(), nextPaymentDate) && differenceInDays(nextPaymentDate, new Date()) <= 3 && outstandingBalance > 0,
+      isOverdue: !!(endDate && isAfter(new Date(), endDate) && outstandingBalance > 0),
+      isUpcoming: !!(
+        nextPaymentDate &&
+        isBefore(new Date(), nextPaymentDate) &&
+        differenceInDays(nextPaymentDate, new Date()) <= 3 &&
+        outstandingBalance > 0
+      ),
     };
   };
 
@@ -312,6 +320,7 @@ function DebtsContent() {
   // Upcoming sum (due in next 7 days)
   const upcomingPaymentsAmount = compiledDebts
     .filter((d) => {
+      if (!d.calc.nextPaymentDate) return false;
       const diff = differenceInDays(d.calc.nextPaymentDate, new Date());
       return diff >= 0 && diff <= 7 && d.calc.outstandingBalance > 0;
     })
@@ -321,7 +330,8 @@ function DebtsContent() {
   const pendingDebts = compiledDebts.filter((d) => d.calc.outstandingBalance > 0);
   const debtFreeDateEstimate = pendingDebts.length > 0
     ? pendingDebts.reduce((latest, d) => {
-        const dDate = d.dueDate.toDate();
+        const dDate = toSafeDate(d.dueDate);
+        if (!dDate) return latest;
         return latest === null || isAfter(dDate, latest) ? dDate : latest;
       }, null as Date | null)
     : null;
@@ -352,12 +362,15 @@ function DebtsContent() {
     }
   };
 
-  const getDaysRemainingLabel = (dueDate: Date, balance: number) => {
-    const today = new Date();
-    const days = differenceInDays(dueDate, today);
+  const getDaysRemainingLabel = (dueDate: Date | null, balance: number) => {
     if (balance <= 0) {
       return { label: "Cleared", color: "text-emerald-500 bg-emerald-500/10 border-emerald-500/20" };
     }
+    if (!dueDate) {
+      return { label: "No due date", color: "text-muted-foreground bg-muted border-border" };
+    }
+    const today = new Date();
+    const days = differenceInDays(dueDate, today);
     if (days < 0) {
       return { label: `Overdue by ${Math.abs(days)} days`, color: "text-red-500 bg-red-500/10 border-red-500/20 animate-pulse" };
     }
@@ -480,7 +493,7 @@ function DebtsContent() {
                   {filteredDebts.map((debt) => {
                     const isExpanded = !!expandedDebts[debt.id];
                     const isPaid = debt.calc.outstandingBalance <= 0;
-                    const daysLabel = getDaysRemainingLabel(debt.dueDate.toDate(), debt.calc.outstandingBalance);
+                    const daysLabel = getDaysRemainingLabel(toSafeDate(debt.dueDate), debt.calc.outstandingBalance);
 
                     return (
                       <Card
@@ -561,7 +574,7 @@ function DebtsContent() {
                                   <div>
                                     <span className="text-[10px] font-semibold text-muted-foreground uppercase">Dates Range</span>
                                     <p className="font-medium text-foreground mt-0.5">
-                                      {format(debt.date.toDate(), "MMM yy")} - {format(debt.dueDate.toDate(), "MMM yy")}
+                                      {formatSafeDate(debt.date, "MMM yy")} - {formatSafeDate(debt.dueDate, "MMM yy")}
                                     </p>
                                   </div>
                                 </div>
@@ -594,7 +607,7 @@ function DebtsContent() {
                                   <div className="flex items-center gap-2 p-2.5 rounded-xl bg-primary/5 border border-primary/10 text-[10px] sm:text-xs">
                                     <AlertCircle className="h-4 w-4 text-primary shrink-0" />
                                     <span className="text-muted-foreground">
-                                      Next estimated payment of <strong className="text-foreground">{formatCurrency(debt.calc.emiAmount)}</strong> is due on <strong className="text-foreground">{format(debt.calc.nextPaymentDate, "MMMM dd, yyyy")}</strong> ({debt.calc.paymentsRemaining} payments remaining).
+                                      Next estimated payment of <strong className="text-foreground">{formatCurrency(debt.calc.emiAmount)}</strong> is due on <strong className="text-foreground">{formatSafeDate(debt.calc.nextPaymentDate, "MMMM dd, yyyy")}</strong> ({debt.calc.paymentsRemaining} payments remaining).
                                     </span>
                                   </div>
                                 )}
@@ -655,7 +668,7 @@ function DebtsContent() {
                                             <span className="text-muted-foreground">{pay.notes}</span>
                                           </div>
                                           <div className="text-right text-[9px] text-muted-foreground font-semibold">
-                                            <span>{format(pay.date.toDate(), "MMM dd, yyyy")}</span>
+                                            <span>{formatSafeDate(pay.date, "MMM dd, yyyy")}</span>
                                             <span className="block text-[8px] text-muted-foreground mt-0.5">
                                               P: {formatCurrency(pay.principalPortion)} / I: {formatCurrency(pay.interestPortion)}
                                             </span>

@@ -1,3 +1,5 @@
+import { rehydrateTimestamps } from "@/lib/date-utils";
+
 export interface QueuedOperation {
   id: string; // unique operation id, also acts as temp ID for optimistic UI
   action: "add" | "update" | "delete" | "set_profile";
@@ -16,7 +18,13 @@ class SyncQueue {
     if (typeof window === "undefined") return [];
     try {
       const data = localStorage.getItem(this.getQueueKey(uid));
-      return data ? JSON.parse(data) : [];
+      if (!data) return [];
+      const parsed = JSON.parse(data);
+      if (!Array.isArray(parsed)) return [];
+      return parsed.map((op) => ({
+        ...op,
+        data: rehydrateTimestamps(op.data),
+      }));
     } catch {
       return [];
     }

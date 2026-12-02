@@ -5,6 +5,7 @@ import { useRouter, usePathname } from "next/navigation";
 import { useAuthStore } from "@/stores/auth-store";
 import { onAuthChange } from "@/lib/firebase/auth";
 import { getUserProfile } from "@/lib/firebase/firestore";
+import { normalizeDocumentDates, rehydrateTimestamps } from "@/lib/date-utils";
 import "@/lib/firebase/warning-suppressor";
 
 const PUBLIC_ROUTES = ["/login", "/register", "/reset-password"];
@@ -28,7 +29,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
           if (cachedProfileStr) {
             try {
-              const cachedProfile = JSON.parse(cachedProfileStr);
+              const cachedProfile = normalizeDocumentDates(rehydrateTimestamps(JSON.parse(cachedProfileStr)));
               setProfile(cachedProfile);
               setProfileCompleted(cachedCompleted);
               setLoading(false);
@@ -54,7 +55,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             const cachedProfileStr = localStorage.getItem("cachedProfile");
             if (cachedCompleted && cachedProfileStr) {
               try {
-                const cachedProfile = JSON.parse(cachedProfileStr);
+                const cachedProfile = normalizeDocumentDates(rehydrateTimestamps(JSON.parse(cachedProfileStr)));
                 setProfile(cachedProfile);
                 setProfileCompleted(true);
                 setLoading(false);
@@ -84,7 +85,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
           if (cachedProfileStr) {
             try {
-              const cachedProfile = JSON.parse(cachedProfileStr);
+              const cachedProfile = normalizeDocumentDates(rehydrateTimestamps(JSON.parse(cachedProfileStr)));
               setProfile(cachedProfile);
               setProfileCompleted(cachedCompleted);
             } catch {

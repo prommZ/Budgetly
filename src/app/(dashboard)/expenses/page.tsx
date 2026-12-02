@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { useAuthStore } from "@/stores/auth-store";
 import { onSnapshotListener, deleteDocument } from "@/lib/firebase/firestore";
 import { formatCurrency } from "@/lib/utils";
+import { toSafeDate, formatSafeDate, compareDatesDesc, compareDatesAsc } from "@/lib/date-utils";
 import { Expense, ExpenseCategory } from "@/types";
 import { EXPENSE_CATEGORIES } from "@/lib/constants";
 import { PageHeader } from "@/components/shared/page-header";
@@ -123,8 +124,8 @@ function ExpensesContent() {
     .filter((e) => {
       // 1. Search notes or category matching
       const matchesSearch =
-        e.notes.toLowerCase().includes(search.toLowerCase()) ||
-        e.category.toLowerCase().includes(search.toLowerCase());
+        (e.notes || "").toLowerCase().includes(search.toLowerCase()) ||
+        (e.category || "").toLowerCase().includes(search.toLowerCase());
 
       // 2. Category matching
       const matchesCategory = selectedCategory === "all" || e.category === selectedCategory;
@@ -132,16 +133,16 @@ function ExpensesContent() {
       // 3. Date range matching
       let matchesDate = true;
       if (dateRange.from && dateRange.to) {
-        const txDate = e.date.toDate();
-        matchesDate = isWithinInterval(txDate, { start: dateRange.from, end: dateRange.to });
+        const txDate = toSafeDate(e.date);
+        matchesDate = txDate ? isWithinInterval(txDate, { start: dateRange.from, end: dateRange.to }) : false;
       }
 
       return matchesSearch && matchesCategory && matchesDate;
     })
     .sort((a, b) => {
       // Sort configurations
-      if (sortOption === "date-desc") return b.date.toMillis() - a.date.toMillis();
-      if (sortOption === "date-asc") return a.date.toMillis() - b.date.toMillis();
+      if (sortOption === "date-desc") return compareDatesDesc(a.date, b.date);
+      if (sortOption === "date-asc") return compareDatesAsc(a.date, b.date);
       if (sortOption === "amount-desc") return b.amount - a.amount;
       if (sortOption === "amount-asc") return a.amount - b.amount;
       return 0;
@@ -309,7 +310,7 @@ function ExpensesContent() {
                               {getCategoryLabel(expense.category)}
                             </p>
                             <p className="text-[11px] text-muted-foreground truncate leading-relaxed">
-                              {expense.notes || format(expense.date.toDate(), "MMMM dd, yyyy")}
+                              {expense.notes || formatSafeDate(expense.date, "MMMM dd, yyyy")}
                             </p>
                           </div>
                         </div>
@@ -320,7 +321,7 @@ function ExpensesContent() {
                               -{formatCurrency(expense.amount)}
                             </span>
                             <span className="text-[10px] text-muted-foreground">
-                              {format(expense.date.toDate(), "MMM dd, hh:mm a")}
+                              {formatSafeDate(expense.date, "MMM dd, hh:mm a")}
                             </span>
                           </div>
 
@@ -366,7 +367,7 @@ function ExpensesContent() {
             ? {
                 amount: selectedExpense.amount,
                 category: selectedExpense.category,
-                date: selectedExpense.date.toDate(),
+                date: toSafeDate(selectedExpense.date),
                 notes: selectedExpense.notes,
               }
             : undefined

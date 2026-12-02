@@ -5,6 +5,16 @@ import { Button } from "@/components/ui/button";
 import { AlertOctagon } from "lucide-react";
 import { APP_NAME } from "@/lib/constants";
 
+const SENSITIVE_ERROR_PATTERN =
+  /firebase|firestore|auth\/|users\/|googleapis|api[_-]?key|token|permission[-_ ]denied|project[_-]?id/i;
+
+function getSafeDisplayMessage(error: Error & { digest?: string }): string {
+  if (!error?.message || SENSITIVE_ERROR_PATTERN.test(error.message)) {
+    return "An unexpected workspace error occurred. Please try again or return home.";
+  }
+  return error.message;
+}
+
 export default function GlobalError({
   error,
   reset,
@@ -13,8 +23,10 @@ export default function GlobalError({
   reset: () => void;
 }) {
   useEffect(() => {
-    console.error("[GlobalError] Unhandled error captured:", error);
+    console.error("[GlobalError] Unhandled error captured:", error?.name, error?.digest || "");
   }, [error]);
+
+  const safeMessage = error ? getSafeDisplayMessage(error) : "";
 
   return (
     <div className="min-h-screen bg-background flex flex-col items-center justify-center p-6 text-center relative overflow-hidden">
@@ -36,9 +48,9 @@ export default function GlobalError({
           </p>
         </div>
 
-        {error && error.message && (
+        {safeMessage && (
           <div className="text-xs font-mono p-3 rounded-lg bg-secondary/50 text-destructive border border-destructive/10 text-left max-h-24 overflow-y-auto break-all">
-            {error.name || "Error"}: {error.message}
+            {error.name || "Error"}: {safeMessage}
           </div>
         )}
 

@@ -4,6 +4,7 @@ import { useEffect, useState, Suspense } from "react";
 import { useAuthStore } from "@/stores/auth-store";
 import { onSnapshotListener, orderBy } from "@/lib/firebase/firestore";
 import { formatCurrency, calculatePercentage, getGreeting } from "@/lib/utils";
+import { toSafeDate, formatSafeDate, compareDatesDesc } from "@/lib/date-utils";
 import { Expense, Income, Budget, Debt, Lend, Asset, GullakGoal, Transaction } from "@/types";
 import { PageHeader } from "@/components/shared/page-header";
 import { CardSkeleton, ListSkeleton } from "@/components/shared/loading-skeleton";
@@ -142,9 +143,13 @@ function DashboardContent() {
   const calculateDebtOutstanding = (d: Debt) => {
     const P = d.amount;
     const R = d.interestRate || 0;
-    const startDate = d.date.toDate();
-    const endDate = d.dueDate.toDate();
+    const startDate = toSafeDate(d.date);
+    const endDate = toSafeDate(d.dueDate);
     const repaymentsList = d.repayments || [];
+    const totalRepaid = repaymentsList.reduce((sum, r) => sum + r.amount, 0);
+    if (!startDate || !endDate) {
+      return Math.max(0, P - totalRepaid);
+    }
     const durationInDays = differenceInDays(endDate, startDate);
     const T = Math.max(0.01, durationInDays / 365.25);
     const interest =
@@ -152,7 +157,6 @@ function DashboardContent() {
         ? P * Math.pow(1 + R / 100, T) - P
         : P * (R / 100) * T;
     const totalPayable = P + interest;
-    const totalRepaid = repaymentsList.reduce((sum, r) => sum + r.amount, 0);
     return Math.max(0, totalPayable - totalRepaid);
   };
 
@@ -160,9 +164,13 @@ function DashboardContent() {
   const calculateLendOutstanding = (l: Lend) => {
     const P = l.amount;
     const R = l.interestRate || 0;
-    const startDate = l.date.toDate();
-    const endDate = l.returnDate.toDate();
+    const startDate = toSafeDate(l.date);
+    const endDate = toSafeDate(l.returnDate);
     const repaymentsList = l.repayments || [];
+    const totalPaid = repaymentsList.reduce((sum, r) => sum + r.amount, 0);
+    if (!startDate || !endDate) {
+      return Math.max(0, P - totalPaid);
+    }
     const durationInDays = differenceInDays(endDate, startDate);
     const T = Math.max(0.01, durationInDays / 365.25);
     const interest =
@@ -172,7 +180,6 @@ function DashboardContent() {
         ? P * Math.pow(1 + R / 100, T) - P
         : P * (R / 100) * T;
     const totalReturn = P + interest;
-    const totalPaid = repaymentsList.reduce((sum, r) => sum + r.amount, 0);
     return Math.max(0, totalReturn - totalPaid);
   };
 
@@ -261,8 +268,9 @@ function DashboardContent() {
     // Asset maturity check
     const now = new Date();
     const maturingAsset = assets.find((a) => {
-      if (!a.maturityDate) return false;
-      const days = differenceInDays(a.maturityDate.toDate(), now);
+      const matDate = toSafeDate(a.maturityDate);
+      if (!matDate) return false;
+      const days = differenceInDays(matDate, now);
       return days >= 0 && days <= 30;
     });
     if (maturingAsset) {
@@ -292,11 +300,13 @@ function DashboardContent() {
       const calc = calculateDebtOutstanding(d);
       if (calc <= 0) return;
       
-      const startDate = d.date.toDate();
+      const startDate = toSafeDate(d.date);
+      if (!startDate) return;
       const repaymentsList = d.repayments || [];
       let nextPaymentDate = startDate;
       if (repaymentsList.length > 0) {
-        nextPaymentDate = repaymentsList[repaymentsList.length - 1].date.toDate();
+        const lastRepayDate = toSafeDate(repaymentsList[repaymentsList.length - 1].date);
+        if (lastRepayDate) nextPaymentDate = lastRepayDate;
       }
       if (d.repaymentFrequency === "daily") nextPaymentDate = addDays(nextPaymentDate, 1);
       else if (d.repaymentFrequency === "weekly") nextPaymentDate = addWeeks(nextPaymentDate, 1);
@@ -318,11 +328,13 @@ function DashboardContent() {
       const calc = calculateLendOutstanding(l);
       if (calc <= 0) return;
 
-      const startDate = l.date.toDate();
+      const startDate = toSafeDate(l.date);
+      if (!startDate) return;
       const repaymentsList = l.repayments || [];
       let nextPaymentDate = startDate;
       if (repaymentsList.length > 0) {
-        nextPaymentDate = repaymentsList[repaymentsList.length - 1].date.toDate();
+        const lastRepayDate = toSafeDate(repaymentsList[repaymentsList.length - 1].date);
+        if (lastRepayDate) nextPaymentDate = lastRepayDate;
       }
       if (l.repaymentFrequency === "daily") nextPaymentDate = addDays(nextPaymentDate, 1);
       else if (l.repaymentFrequency === "weekly") nextPaymentDate = addWeeks(nextPaymentDate, 1);
@@ -354,14 +366,18 @@ function DashboardContent() {
     }
 
     incomes.forEach((inc) => {
-      const key = format(inc.date.toDate(), "MMM yy");
+      const d = toSafeDate(inc.date);
+      if (!d) return;
+      const key = format(d, "MMM yy");
       if (monthsMap[key]) {
         monthsMap[key].Income += inc.amount;
       }
     });
 
     expenses.forEach((exp) => {
-      const key = format(exp.date.toDate(), "MMM yy");
+      const d = toSafeDate(exp.date);
+      if (!d) return;
+      const key = format(d, "MMM yy");
       if (monthsMap[key]) {
         monthsMap[key].Expenses += exp.amount;
       }
@@ -389,7 +405,7 @@ function DashboardContent() {
       notes: i.notes,
     })),
   ]
-    .sort((a, b) => b.date.toMillis() - a.date.toMillis())
+    .sort((a, b) => compareDatesDesc(a.date, b.date))
     .slice(0, 5);
 
   const getCategoryIcon = (category: string) => {
@@ -579,7 +595,10 @@ function DashboardContent() {
                   {formatCurrency(gullakBalance)}
                 </div>
                 <span className="text-[9px] text-muted-foreground mt-1.5 block flex items-center gap-1">
-                  {gullakConfig?.lockedUntil && differenceInDays(gullakConfig.lockedUntil.toDate(), new Date()) > 0 ? (
+                  {(() => {
+                    const lockedUntilDate = toSafeDate(gullakConfig?.lockedUntil);
+                    return lockedUntilDate && differenceInDays(lockedUntilDate, new Date()) > 0;
+                  })() ? (
                     <>
                       <Lock className="h-3 w-3 text-red-500 shrink-0" />
                       Locked Pot
@@ -731,7 +750,7 @@ function DashboardContent() {
                                   {tx.categoryOrSource}
                                 </p>
                                 <p className="text-[10px] text-muted-foreground truncate leading-relaxed">
-                                  {tx.notes || format(tx.date.toDate(), "MMM dd, yyyy")}
+                                  {tx.notes || formatSafeDate(tx.date, "MMM dd, yyyy")}
                                 </p>
                               </div>
                             </div>
@@ -745,7 +764,7 @@ function DashboardContent() {
                                 {formatCurrency(tx.amount)}
                               </span>
                               <span className="text-[9px] text-muted-foreground select-none">
-                                {format(tx.date.toDate(), "hh:mm a")}
+                                {formatSafeDate(tx.date, "hh:mm a")}
                               </span>
                             </div>
                           </div>

@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { useAuthStore } from "@/stores/auth-store";
 import { onSnapshotListener, deleteDocument } from "@/lib/firebase/firestore";
 import { formatCurrency } from "@/lib/utils";
+import { toSafeDate, formatSafeDate, compareDatesDesc, compareDatesAsc } from "@/lib/date-utils";
 import { Income, IncomeSource } from "@/types";
 import { INCOME_SOURCES } from "@/lib/constants";
 import { PageHeader } from "@/components/shared/page-header";
@@ -122,8 +123,8 @@ function IncomeContent() {
     .filter((i) => {
       // 1. Search notes or source matching
       const matchesSearch =
-        i.notes.toLowerCase().includes(search.toLowerCase()) ||
-        i.source.toLowerCase().includes(search.toLowerCase());
+        (i.notes || "").toLowerCase().includes(search.toLowerCase()) ||
+        (i.source || "").toLowerCase().includes(search.toLowerCase());
 
       // 2. Source matching
       const matchesSource = selectedSource === "all" || i.source === selectedSource;
@@ -131,15 +132,15 @@ function IncomeContent() {
       // 3. Date range matching
       let matchesDate = true;
       if (dateRange.from && dateRange.to) {
-        const txDate = i.date.toDate();
-        matchesDate = isWithinInterval(txDate, { start: dateRange.from, end: dateRange.to });
+        const txDate = toSafeDate(i.date);
+        matchesDate = txDate ? isWithinInterval(txDate, { start: dateRange.from, end: dateRange.to }) : false;
       }
 
       return matchesSearch && matchesSource && matchesDate;
     })
     .sort((a, b) => {
-      if (sortOption === "date-desc") return b.date.toMillis() - a.date.toMillis();
-      if (sortOption === "date-asc") return a.date.toMillis() - b.date.toMillis();
+      if (sortOption === "date-desc") return compareDatesDesc(a.date, b.date);
+      if (sortOption === "date-asc") return compareDatesAsc(a.date, b.date);
       if (sortOption === "amount-desc") return b.amount - a.amount;
       if (sortOption === "amount-asc") return a.amount - b.amount;
       return 0;
@@ -307,7 +308,7 @@ function IncomeContent() {
                               {getSourceLabel(income.source)}
                             </p>
                             <p className="text-[11px] text-muted-foreground truncate leading-relaxed">
-                              {income.notes || format(income.date.toDate(), "MMMM dd, yyyy")}
+                              {income.notes || formatSafeDate(income.date, "MMMM dd, yyyy")}
                             </p>
                           </div>
                         </div>
@@ -318,7 +319,7 @@ function IncomeContent() {
                               +{formatCurrency(income.amount)}
                             </span>
                             <span className="text-[10px] text-muted-foreground">
-                              {format(income.date.toDate(), "MMM dd, hh:mm a")}
+                              {formatSafeDate(income.date, "MMM dd, hh:mm a")}
                             </span>
                           </div>
 
@@ -364,7 +365,7 @@ function IncomeContent() {
             ? {
                 amount: selectedIncome.amount,
                 source: selectedIncome.source,
-                date: selectedIncome.date.toDate(),
+                date: toSafeDate(selectedIncome.date),
                 notes: selectedIncome.notes,
               }
             : undefined

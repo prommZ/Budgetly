@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { useAuthStore } from "@/stores/auth-store";
 import { onSnapshotListener, deleteDocument } from "@/lib/firebase/firestore";
 import { formatCurrency } from "@/lib/utils";
+import { toSafeDate, formatSafeDate } from "@/lib/date-utils";
 import { Asset } from "@/types";
 import { PageHeader } from "@/components/shared/page-header";
 import { EmptyState } from "@/components/shared/empty-state";
@@ -54,7 +55,7 @@ import {
 } from "recharts";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
-import { format, isAfter } from "date-fns";
+import { isAfter } from "date-fns";
 
 const CATEGORY_LABELS: Record<string, string> = {
   mutual_fund: "📈 Mutual Fund",
@@ -195,8 +196,8 @@ function PortfolioContent() {
   // Check for maturity warnings
   const now = new Date();
   const maturingSoon = assets.filter((a) => {
-    if (!a.maturityDate) return false;
-    const dateObj = a.maturityDate.toDate();
+    const dateObj = toSafeDate(a.maturityDate);
+    if (!dateObj) return false;
     const daysToMaturity = differenceInDays(dateObj, now);
     return daysToMaturity >= 0 && daysToMaturity <= 30;
   });
@@ -233,7 +234,7 @@ function PortfolioContent() {
                   <ul className="list-disc pl-4 mt-1 space-y-0.5 text-muted-foreground">
                     {maturingSoon.map((m) => (
                       <li key={m.id}>
-                        {m.assetName} matures on {format(m.maturityDate!.toDate(), "MMM dd, yyyy")}
+                        {m.assetName} matures on {formatSafeDate(m.maturityDate, "MMM dd, yyyy")}
                       </li>
                     ))}
                   </ul>
@@ -427,7 +428,8 @@ function PortfolioContent() {
                       {filteredAssets.map((asset) => {
                         const profit = asset.currentValue - asset.investmentAmount;
                         const gainsPercent = asset.investmentAmount > 0 ? (profit / asset.investmentAmount) * 100 : 0;
-                        const hasMatured = asset.maturityDate && isAfter(new Date(), asset.maturityDate.toDate());
+                        const matDate = toSafeDate(asset.maturityDate);
+                        const hasMatured = matDate ? isAfter(new Date(), matDate) : false;
 
                         return (
                           <motion.div
@@ -455,7 +457,7 @@ function PortfolioContent() {
                                   )}
                                 </h4>
                                 <p className="text-[10px] text-muted-foreground mt-0.5">
-                                  Category: {CATEGORY_LABELS[asset.category] || asset.category} • Purchase: {format(asset.purchaseDate.toDate(), "MMM dd, yyyy")}
+                                  Category: {CATEGORY_LABELS[asset.category] || asset.category} • Purchase: {formatSafeDate(asset.purchaseDate, "MMM dd, yyyy")}
                                 </p>
                               </div>
                             </div>
@@ -519,8 +521,8 @@ function PortfolioContent() {
                 category: selectedAsset.category,
                 investmentAmount: selectedAsset.investmentAmount,
                 currentValue: selectedAsset.currentValue,
-                purchaseDate: selectedAsset.purchaseDate.toDate(),
-                maturityDate: selectedAsset.maturityDate ? selectedAsset.maturityDate.toDate() : null,
+                purchaseDate: toSafeDate(selectedAsset.purchaseDate),
+                maturityDate: toSafeDate(selectedAsset.maturityDate),
                 riskLevel: selectedAsset.riskLevel,
                 notes: selectedAsset.notes,
               }

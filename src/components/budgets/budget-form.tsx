@@ -28,6 +28,7 @@ import {
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { format } from "date-fns";
+import { toSafeDate } from "@/lib/date-utils";
 
 interface BudgetFormProps {
   open: boolean;
@@ -115,8 +116,8 @@ export function BudgetForm({
 
         const totalSpent = allExpenses
           .filter((exp: any) => {
-            const expMonth = format(exp.date.toDate(), "yyyy-MM");
-            return expMonth === values.month;
+            const expDate = toSafeDate(exp.date);
+            return expDate ? format(expDate, "yyyy-MM") === values.month : false;
           })
           .reduce((sum: number, exp: any) => sum + exp.amount, 0);
 

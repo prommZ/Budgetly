@@ -25,6 +25,7 @@ import { format } from "date-fns";
 import { CalendarIcon, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Timestamp } from "firebase/firestore";
+import { DateInput, toSafeDate } from "@/lib/date-utils";
 
 interface LendFormProps {
   open: boolean;
@@ -37,8 +38,8 @@ interface LendFormProps {
     interestRate: number;
     interestType: "none" | "simple" | "compound";
     repaymentFrequency: "daily" | "weekly" | "monthly" | "quarterly" | "yearly";
-    date: Date;
-    returnDate: Date;
+    date: DateInput;
+    returnDate: DateInput;
     notes: string;
   };
   onSuccess?: () => void;
@@ -85,8 +86,8 @@ export function LendForm({
         setValue("interestRate", initialData.interestRate || 0);
         setValue("interestType", initialData.interestType || "none");
         setValue("repaymentFrequency", initialData.repaymentFrequency || "monthly");
-        setValue("date", initialData.date || new Date());
-        setValue("returnDate", initialData.returnDate || new Date());
+        setValue("date", toSafeDate(initialData.date) ?? (undefined as any));
+        setValue("returnDate", toSafeDate(initialData.returnDate) ?? (undefined as any));
         setValue("notes", initialData.notes || "");
       } else {
         reset({
