@@ -6,7 +6,19 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { budgetSchema, BudgetFormData } from "@/lib/validators/budget";
 import { EXPENSE_CATEGORIES } from "@/lib/constants";
 import { useAuthStore } from "@/stores/auth-store";
-import { addDocument, updateDocument, getDocuments, where } from "@/lib/firebase/firestore";
+import {
+  setDocument,
+  updateDocument,
+  getDocuments,
+  where,
+  Timestamp,
+} from "@/lib/firebase/firestore";
+import {
+  getISTMonthBoundsFromKey,
+  getISTYearMonth,
+  isWithinISTBounds,
+  parseMonthKey,
+} from "@/lib/date-utils";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -27,13 +39,12 @@ import {
 } from "@/components/ui/select";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { format } from "date-fns";
-import { toSafeDate } from "@/lib/date-utils";
 
 interface BudgetFormProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   budgetId?: string; // If passed, we are in Edit mode
+  defaultMonth?: string;
   initialData?: {
     category: string;
     limit: number;
@@ -46,11 +57,14 @@ export function BudgetForm({
   open,
   onOpenChange,
   budgetId,
+  defaultMonth,
   initialData,
   onSuccess,
 }: BudgetFormProps) {
   const { user } = useAuthStore();
   const [submitting, setSubmitting] = useState(false);
+
+  const fallbackMonth = defaultMonth || getISTYearMonth().monthKey;
 
   const {
     register,
@@ -64,7 +78,7 @@ export function BudgetForm({
     defaultValues: {
       category: "" as any,
       limit: undefined as any,
-      month: format(new Date(), "yyyy-MM"),
+      month: fallbackMonth,
     },
   });
 
@@ -78,11 +92,11 @@ export function BudgetForm({
         reset({
           category: "" as any,
           limit: undefined as any,
-          month: format(new Date(), "yyyy-MM"),
+          month: defaultMonth || getISTYearMonth().monthKey,
         });
       }
     }
-  }, [open, initialData, setValue, reset]);
+  }, [open, initialData, defaultMonth, setValue, reset]);
 
   const onSubmit = async (values: BudgetFormData) => {
     if (!user) return;
@@ -90,45 +104,52 @@ export function BudgetForm({
 
     try {
       if (budgetId) {
-        // Edit mode - just update the limit amount
         await updateDocument(user.uid, "budgets", budgetId, {
           limit: Number(values.limit),
         });
         toast.success("Budget limit updated successfully!");
       } else {
-        // Create mode
-        // 1. First, check if a budget for this category and month already exists
-        const existingBudgets = await getDocuments(user.uid, "budgets", [
-          where("category", "==", values.category),
+        // 1. Check if a budget for this category and month already exists
+        const existingForMonth = await getDocuments(user.uid, "budgets", [
           where("month", "==", values.month),
         ]);
 
-        if (existingBudgets.length > 0) {
+        if (existingForMonth.some((b: any) => b.category === values.category)) {
           toast.error("A budget for this category and month already exists!");
           setSubmitting(false);
           return;
         }
 
-        // 2. Scan expenses for this category & month to calculate initial spent
-        const allExpenses = await getDocuments(user.uid, "expenses", [
-          where("category", "==", values.category),
+        // 2. Scan expenses strictly within the target IST month to calculate initial spent
+        const monthBounds = getISTMonthBoundsFromKey(values.month);
+        const monthExpenses = await getDocuments(user.uid, "expenses", [
+          where("date", ">=", monthBounds.startTimestamp),
+          where("date", "<", monthBounds.endTimestamp),
         ]);
 
-        const totalSpent = allExpenses
-          .filter((exp: any) => {
-            const expDate = toSafeDate(exp.date);
-            return expDate ? format(expDate, "yyyy-MM") === values.month : false;
-          })
-          .reduce((sum: number, exp: any) => sum + exp.amount, 0);
+        const totalSpent = monthExpenses
+          .filter(
+            (exp: any) =>
+              exp.category === values.category &&
+              isWithinISTBounds(exp.date, monthBounds.start, monthBounds.endExclusive)
+          )
+          .reduce((sum: number, exp: any) => sum + (Number(exp.amount) || 0), 0);
 
+        const parsedMonth = parseMonthKey(values.month);
         const newBudgetData = {
+          userId: user.uid,
           category: values.category,
           limit: Number(values.limit),
           spent: totalSpent,
           month: values.month,
+          year: parsedMonth?.year ?? monthBounds.year,
+          monthNumber: parsedMonth?.month ?? monthBounds.month,
+          createdAt: Timestamp.now(),
         };
 
-        await addDocument(user.uid, "budgets", newBudgetData);
+        // Deterministic document ID prevents duplicate monthly category budgets
+        const deterministicId = `${values.month}_${values.category}`;
+        await setDocument(user.uid, "budgets", deterministicId, newBudgetData, false);
         toast.success("Budget limit created successfully!");
       }
 
@@ -163,7 +184,7 @@ export function BudgetForm({
                 <Select
                   onValueChange={field.onChange}
                   value={field.value ?? ""}
-                  disabled={submitting || !!budgetId} // Category is immutable in edit mode
+                  disabled={submitting || !!budgetId}
                 >
                   <SelectTrigger className="bg-background/50 border-input">
                     <SelectValue placeholder="Select category" />
@@ -208,7 +229,7 @@ export function BudgetForm({
               id="month"
               type="month"
               className="bg-background/50"
-              disabled={submitting || !!budgetId} // Month is immutable in edit mode
+              disabled={submitting || !!budgetId}
               {...register("month")}
             />
             {errors.month && (

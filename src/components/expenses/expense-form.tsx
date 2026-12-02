@@ -33,7 +33,7 @@ import { format } from "date-fns";
 import { CalendarIcon, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Timestamp } from "firebase/firestore";
-import { DateInput, toSafeDate } from "@/lib/date-utils";
+import { DateInput, getISTMonthBoundsFromKey, getISTMonthKeyFromDate, getISTYearMonth, isWithinISTBounds, toISTCalendarDate, toSafeDate } from "@/lib/date-utils";
 
 interface ExpenseFormProps {
   open: boolean;
@@ -115,21 +115,33 @@ export function ExpenseForm({
 
         // ─── Budget Alert Check Trigger ─────────────────────
         try {
-          const budgetMonth = format(values.date, "yyyy-MM");
+          const budgetMonth = getISTMonthKeyFromDate(values.date) || getISTYearMonth().monthKey;
           const budgets = await getDocuments(user.uid, "budgets", [
-            where("category", "==", values.category),
             where("month", "==", budgetMonth),
           ]);
+          const matchingBudget = budgets.find(
+            (b: any) => b.category === values.category
+          ) as unknown as Budget | undefined;
 
-          if (budgets.length > 0) {
-            const budget = budgets[0] as unknown as Budget;
-            const newSpent = (budget.spent || 0) + Number(values.amount);
+          if (matchingBudget) {
+            const monthBounds = getISTMonthBoundsFromKey(budgetMonth);
+            const monthExpenses = await getDocuments(user.uid, "expenses", [
+              where("date", ">=", monthBounds.startTimestamp),
+              where("date", "<", monthBounds.endTimestamp),
+            ]);
+            const newSpent = monthExpenses
+              .filter(
+                (exp: any) =>
+                  exp.category === values.category &&
+                  isWithinISTBounds(exp.date, monthBounds.start, monthBounds.endExclusive)
+              )
+              .reduce((sum: number, exp: any) => sum + (Number(exp.amount) || 0), 0);
 
             // Update budget spent field
-            await updateDocument(user.uid, "budgets", budget.id, { spent: newSpent });
+            await updateDocument(user.uid, "budgets", matchingBudget.id, { spent: newSpent });
 
-            const limitAmount = budget.limit || 0;
-            const spentPercentage = Math.round((newSpent / limitAmount) * 100);
+            const limitAmount = matchingBudget.limit || 0;
+            const spentPercentage = limitAmount > 0 ? Math.round((newSpent / limitAmount) * 100) : 0;
 
             // Trigger notification alerts at 80%, 90%, 100%
             let title = "";
@@ -257,7 +269,7 @@ export function ExpenseForm({
                     <Calendar
                       mode="single"
                       selected={field.value}
-                      onSelect={(date) => field.onChange(date || new Date())}
+                      onSelect={(date) => field.onChange(date ? toISTCalendarDate(date) : new Date())}
                       className="bg-card text-foreground border-none"
                     />
                   </PopoverContent>

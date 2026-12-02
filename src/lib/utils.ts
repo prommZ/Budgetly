@@ -1,8 +1,17 @@
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
-import { format, formatDistanceToNow, isToday, isYesterday } from "date-fns";
+import { format, formatDistanceToNow } from "date-fns";
 import { Timestamp } from "firebase/firestore";
-import { DateInput, toSafeDate, toFirestoreTimestamp } from "./date-utils";
+import {
+  DateInput,
+  toSafeDate,
+  toFirestoreTimestamp,
+  formatSafeDate,
+  formatMonthKeyLabel,
+  getISTYearMonth,
+  getISTDateParts,
+  toISTWallClockDate,
+} from "./date-utils";
 
 // ─── Tailwind Class Merger ───────────────────────────────
 export function cn(...inputs: ClassValue[]) {
@@ -35,21 +44,29 @@ export function formatCompactNumber(num: number): string {
 export function formatDate(date: DateInput): string {
   const d = toSafeDate(date);
   if (!d) return "—";
-  if (isToday(d)) return `Today, ${format(d, "h:mm a")}`;
-  if (isYesterday(d)) return `Yesterday, ${format(d, "h:mm a")}`;
-  return format(d, "MMM d, yyyy");
+  const istWall = toISTWallClockDate(d);
+  const nowIst = toISTWallClockDate(new Date());
+  const sameDay =
+    istWall.getFullYear() === nowIst.getFullYear() &&
+    istWall.getMonth() === nowIst.getMonth() &&
+    istWall.getDate() === nowIst.getDate();
+  if (sameDay) return `Today, ${format(istWall, "h:mm a")}`;
+  const yesterday = new Date(nowIst);
+  yesterday.setDate(yesterday.getDate() - 1);
+  const isYest =
+    istWall.getFullYear() === yesterday.getFullYear() &&
+    istWall.getMonth() === yesterday.getMonth() &&
+    istWall.getDate() === yesterday.getDate();
+  if (isYest) return `Yesterday, ${format(istWall, "h:mm a")}`;
+  return format(istWall, "MMM d, yyyy");
 }
 
 export function formatDateShort(date: DateInput): string {
-  const d = toSafeDate(date);
-  if (!d) return "—";
-  return format(d, "MMM d");
+  return formatSafeDate(date, "MMM d");
 }
 
 export function formatDateFull(date: DateInput): string {
-  const d = toSafeDate(date);
-  if (!d) return "—";
-  return format(d, "MMMM d, yyyy");
+  return formatSafeDate(date, "MMMM d, yyyy");
 }
 
 export function formatRelativeTime(date: DateInput): string {
@@ -98,7 +115,7 @@ export function getBudgetStatusColor(status: string): string {
 
 // ─── Greeting ────────────────────────────────────────────
 export function getGreeting(): string {
-  const hour = new Date().getHours();
+  const { hours: hour } = getISTDateParts(new Date());
   if (hour >= 5 && hour < 12) return "Good Morning";
   if (hour >= 12 && hour < 17) return "Good Afternoon";
   if (hour >= 17 && hour < 21) return "Good Evening";
@@ -107,17 +124,11 @@ export function getGreeting(): string {
 
 // ─── Month Helpers ───────────────────────────────────────
 export function getCurrentMonth(): string {
-  return format(new Date(), "yyyy-MM");
+  return getISTYearMonth().monthKey;
 }
 
 export function getMonthLabel(month: string): string {
-  const [year, m] = month.split("-");
-  const yNum = Number.parseInt(year, 10);
-  const mNum = Number.parseInt(m, 10);
-  if (!Number.isFinite(yNum) || !Number.isFinite(mNum)) return month || "—";
-  const date = new Date(yNum, mNum - 1);
-  if (Number.isNaN(date.getTime())) return month || "—";
-  return format(date, "MMMM yyyy");
+  return formatMonthKeyLabel(month);
 }
 
 // ─── Generate ID ─────────────────────────────────────────

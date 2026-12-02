@@ -1,12 +1,22 @@
 "use client";
 
 import { useEffect, useState, Suspense } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useAuthStore } from "@/stores/auth-store";
-import { onSnapshotListener, deleteDocument } from "@/lib/firebase/firestore";
+import { onSnapshotListener, deleteDocument, where, orderBy } from "@/lib/firebase/firestore";
 import { formatCurrency } from "@/lib/utils";
-import { toSafeDate, formatSafeDate, compareDatesDesc, compareDatesAsc } from "@/lib/date-utils";
-import { Expense, ExpenseCategory } from "@/types";
+import {
+  formatSafeDate,
+  compareDatesDesc,
+  compareDatesAsc,
+  getISTDayRangeBounds,
+  isWithinISTBounds,
+  toSafeDate,
+} from "@/lib/date-utils";
+import { calculateExpenseBreakdown } from "@/lib/financial-calculations";
+import { useCurrentISTMonth } from "@/hooks/use-current-month";
+import { Expense } from "@/types";
 import { EXPENSE_CATEGORIES } from "@/lib/constants";
 import { PageHeader } from "@/components/shared/page-header";
 import { EmptyState } from "@/components/shared/empty-state";
@@ -38,10 +48,13 @@ import {
   Edit2,
   Trash2,
   Calendar as CalendarIcon,
+  CalendarDays,
+  History,
+  TrendingDown,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
-import { format, startOfMonth, endOfMonth, isWithinInterval } from "date-fns";
+import { format } from "date-fns";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Calendar } from "@/components/ui/calendar";
 
@@ -49,7 +62,9 @@ function ExpensesContent() {
   const { user } = useAuthStore();
   const searchParams = useSearchParams();
   const action = searchParams.get("action");
-  const [loading, setLoading] = useState(true);
+  const currentMonth = useCurrentISTMonth();
+  const [loadedMonthKey, setLoadedMonthKey] = useState<string | null>(null);
+  const loading = loadedMonthKey !== currentMonth.monthKey;
   const [expenses, setExpenses] = useState<Expense[]>([]);
 
   // Dialog States
@@ -61,13 +76,13 @@ function ExpensesContent() {
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [sortOption, setSortOption] = useState<string>("date-desc");
 
-  // Date Range States
+  // Optional intra-month Date Range States
   const [dateRange, setDateRange] = useState<{ from: Date | undefined; to: Date | undefined }>({
     from: undefined,
     to: undefined,
   });
 
-  // Load Real-time Expenses
+  // Load Real-time Current Month Expenses (IST boundaries)
   useEffect(() => {
     if (!user) return;
 
@@ -75,18 +90,25 @@ function ExpensesContent() {
       user.uid,
       "expenses",
       (docs) => {
-        setExpenses(docs as Expense[]);
-        setLoading(false);
-      }
+        const monthOnly = (docs as Expense[]).filter((e) =>
+          isWithinISTBounds(e.date, currentMonth.start, currentMonth.endExclusive)
+        );
+        setExpenses(monthOnly);
+        setLoadedMonthKey(currentMonth.monthKey);
+      },
+      [
+        where("date", ">=", currentMonth.startTimestamp),
+        where("date", "<", currentMonth.endTimestamp),
+        orderBy("date", "desc"),
+      ]
     );
 
     return () => unsubscribe();
-  }, [user]);
+  }, [user, currentMonth]);
 
   const handleDelete = async (id: string) => {
     if (!user) return;
 
-    // Confirm dialog
     if (confirm("Are you sure you want to delete this expense?")) {
       try {
         await deleteDocument(user.uid, "expenses", id);
@@ -108,39 +130,27 @@ function ExpensesContent() {
     setFormOpen(true);
   };
 
-  // Category Summaries
-  const categoryTotals = EXPENSE_CATEGORIES.reduce((acc, cat) => {
-    const total = expenses
-      .filter((e) => e.category === cat.value)
-      .reduce((sum, e) => sum + e.amount, 0);
-    acc[cat.value] = total;
-    return acc;
-  }, {} as Record<ExpenseCategory, number>);
+  // Current month category summaries
+  const { total: totalSpent, byCategory: categoryBreakdown } = calculateExpenseBreakdown(expenses);
 
-  const totalSpent = expenses.reduce((sum, e) => sum + e.amount, 0);
-
-  // Filter & Sort Logics
+  // Filter & Sort within the current month
   const filteredExpenses = expenses
     .filter((e) => {
-      // 1. Search notes or category matching
       const matchesSearch =
         (e.notes || "").toLowerCase().includes(search.toLowerCase()) ||
         (e.category || "").toLowerCase().includes(search.toLowerCase());
 
-      // 2. Category matching
       const matchesCategory = selectedCategory === "all" || e.category === selectedCategory;
 
-      // 3. Date range matching
       let matchesDate = true;
       if (dateRange.from && dateRange.to) {
-        const txDate = toSafeDate(e.date);
-        matchesDate = txDate ? isWithinInterval(txDate, { start: dateRange.from, end: dateRange.to }) : false;
+        const customBounds = getISTDayRangeBounds(dateRange.from, dateRange.to);
+        matchesDate = isWithinISTBounds(e.date, customBounds.start, customBounds.endExclusive);
       }
 
       return matchesSearch && matchesCategory && matchesDate;
     })
     .sort((a, b) => {
-      // Sort configurations
       if (sortOption === "date-desc") return compareDatesDesc(a.date, b.date);
       if (sortOption === "date-asc") return compareDatesAsc(a.date, b.date);
       if (sortOption === "amount-desc") return b.amount - a.amount;
@@ -160,14 +170,32 @@ function ExpensesContent() {
 
   return (
     <>
-      {/* Page Header */}
       <PageHeader
         title="Expenses"
-        description="Track and manage all your cash outflows."
+        description={`Showing cash outflows for ${currentMonth.label}. Access past months in Reports.`}
         action={
-          <Button onClick={handleAddNew} className="rounded-xl bg-primary hover:bg-primary/95 shadow-sm w-full sm:w-auto">
-            <Plus className="mr-2 h-4 w-4" /> Add Expense
-          </Button>
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+            <Badge
+              variant="outline"
+              className="rounded-xl px-3 py-1.5 text-xs font-semibold border-primary/25 bg-primary/10 text-primary flex items-center gap-1.5"
+            >
+              <CalendarDays className="h-3.5 w-3.5" />
+              {currentMonth.label}
+            </Badge>
+            <Link
+              href="/reports"
+              className="inline-flex items-center justify-center rounded-xl border border-border bg-card hover:bg-accent px-3 py-2 text-xs font-semibold text-muted-foreground hover:text-foreground transition-colors"
+            >
+              <History className="mr-1.5 h-3.5 w-3.5" />
+              Past Months
+            </Link>
+            <Button
+              onClick={handleAddNew}
+              className="rounded-xl bg-primary hover:bg-primary/95 shadow-sm flex-1 sm:flex-initial"
+            >
+              <Plus className="mr-2 h-4 w-4" /> Add Expense
+            </Button>
+          </div>
         }
       />
 
@@ -175,44 +203,60 @@ function ExpensesContent() {
         <ListSkeleton rows={8} />
       ) : (
         <div className="space-y-6">
-          {/* Categories Quick Metrics */}
-          {expenses.length > 0 && (
-            <div className="flex gap-4 overflow-x-auto no-scrollbar pb-2 select-none">
-              {EXPENSE_CATEGORIES.filter((cat) => categoryTotals[cat.value] > 0).map((cat) => {
-                const total = categoryTotals[cat.value];
-                const percent = totalSpent > 0 ? Math.round((total / totalSpent) * 100) : 0;
-                return (
-                  <Card key={cat.value} className="glass-card border-border min-w-[140px] p-4 shrink-0 hover:border-primary/20 transition-all">
-                    <span className="text-xl">{cat.icon}</span>
-                    <h3 className="text-xs font-semibold text-muted-foreground mt-2 capitalize">
-                      {cat.label}
-                    </h3>
-                    <p className="text-sm font-bold text-foreground mt-1">
-                      {formatCurrency(total)}
-                    </p>
-                    <Badge variant="secondary" className="text-[9px] mt-2 bg-primary/10 text-primary hover:bg-primary/15 border-none">
-                      {percent}% of total
-                    </Badge>
-                  </Card>
-                );
-              })}
-            </div>
-          )}
+          {/* Current Month Summary & Category Quick Metrics */}
+          <div className="flex gap-4 overflow-x-auto no-scrollbar pb-2 select-none">
+            <Card className="glass-card border-primary/25 bg-gradient-to-br from-primary/10 via-transparent to-transparent min-w-[180px] p-4 shrink-0">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
+                  {currentMonth.label} Total
+                </span>
+                <TrendingDown className="h-4 w-4 text-primary" />
+              </div>
+              <p className="text-lg font-black text-primary mt-2">
+                {formatCurrency(totalSpent)}
+              </p>
+              <Badge
+                variant="secondary"
+                className="text-[9px] mt-2 bg-primary/10 text-primary border-none"
+              >
+                {expenses.length} {expenses.length === 1 ? "transaction" : "transactions"}
+              </Badge>
+            </Card>
+
+            {categoryBreakdown.map((cat) => (
+              <Card
+                key={cat.key}
+                className="glass-card border-border min-w-[140px] p-4 shrink-0 hover:border-primary/20 transition-all"
+              >
+                <span className="text-xl">{cat.icon}</span>
+                <h3 className="text-xs font-semibold text-muted-foreground mt-2 capitalize">
+                  {cat.label}
+                </h3>
+                <p className="text-sm font-bold text-foreground mt-1">
+                  {formatCurrency(cat.amount)}
+                </p>
+                <Badge
+                  variant="secondary"
+                  className="text-[9px] mt-2 bg-primary/10 text-primary hover:bg-primary/15 border-none"
+                >
+                  {cat.percentage}% of total
+                </Badge>
+              </Card>
+            ))}
+          </div>
 
           {/* Search, Filter, Sort Row */}
           <div className="flex flex-col sm:flex-row gap-3 items-center">
-            {/* Search */}
             <div className="relative w-full sm:flex-1">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               <Input
-                placeholder="Search expenses..."
+                placeholder={`Search ${currentMonth.label} expenses...`}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 className="pl-9 bg-card border-input rounded-xl"
               />
             </div>
 
-            {/* Filter Category */}
             <Select value={selectedCategory} onValueChange={(val) => setSelectedCategory(val || "all")}>
               <SelectTrigger className="w-full sm:w-[160px] bg-card border-input rounded-xl">
                 <Filter className="mr-2 h-3.5 w-3.5 text-muted-foreground" />
@@ -228,7 +272,6 @@ function ExpensesContent() {
               </SelectContent>
             </Select>
 
-            {/* Sort */}
             <Select value={sortOption} onValueChange={(val) => setSortOption(val || "date-desc")}>
               <SelectTrigger className="w-full sm:w-[160px] bg-card border-input rounded-xl">
                 <ArrowUpDown className="mr-2 h-3.5 w-3.5 text-muted-foreground" />
@@ -242,26 +285,39 @@ function ExpensesContent() {
               </SelectContent>
             </Select>
 
-            {/* Date Range Picker */}
             <Popover>
-              <PopoverTrigger render={
-                <Button variant="outline" className="w-full sm:w-auto rounded-xl border-input bg-card hover:bg-accent text-xs">
-                  <CalendarIcon className="mr-2 h-4 w-4" />
-                  {dateRange.from && dateRange.to
-                    ? `${format(dateRange.from, "LLL dd")} - ${format(dateRange.to, "LLL dd")}`
-                    : "Filter Date"}
-                </Button>
-              } />
+              <PopoverTrigger
+                render={
+                  <Button
+                    variant="outline"
+                    className="w-full sm:w-auto rounded-xl border-input bg-card hover:bg-accent text-xs"
+                  >
+                    <CalendarIcon className="mr-2 h-4 w-4" />
+                    {dateRange.from && dateRange.to
+                      ? `${format(dateRange.from, "LLL dd")} - ${format(dateRange.to, "LLL dd")}`
+                      : "Filter Days"}
+                  </Button>
+                }
+              />
               <PopoverContent className="w-auto p-0 border-border" align="end">
                 <div className="p-3 border-b border-border bg-card flex gap-2">
                   <Button
                     variant="ghost"
                     size="xs"
-                    onClick={() => setDateRange({ from: startOfMonth(new Date()), to: endOfMonth(new Date()) })}
+                    onClick={() =>
+                      setDateRange({
+                        from: currentMonth.start,
+                        to: new Date(currentMonth.endExclusive.getTime() - 1),
+                      })
+                    }
                   >
-                    This Month
+                    Full Month
                   </Button>
-                  <Button variant="ghost" size="xs" onClick={() => setDateRange({ from: undefined, to: undefined })}>
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    onClick={() => setDateRange({ from: undefined, to: undefined })}
+                  >
                     Clear
                   </Button>
                 </div>
@@ -278,11 +334,15 @@ function ExpensesContent() {
           {/* Expenses Output */}
           {filteredExpenses.length === 0 ? (
             <EmptyState
-              title={expenses.length === 0 ? "No expenses yet" : "No results found"}
+              title={
+                expenses.length === 0
+                  ? `No expenses recorded for ${currentMonth.label} yet.`
+                  : "No results found"
+              }
               description={
                 expenses.length === 0
-                  ? "Record your first expense by clicking the button above."
-                  : "Try clearing your filters or search terms."
+                  ? "Start by adding your first expense. Historical records remain available in Reports."
+                  : `No expenses in ${currentMonth.label} match your current search or filter criteria.`
               }
               actionLabel={expenses.length === 0 ? "Add Expense" : undefined}
               onAction={expenses.length === 0 ? handleAddNew : undefined}
@@ -326,9 +386,9 @@ function ExpensesContent() {
                           </div>
 
                           <DropdownMenu>
-                            <DropdownMenuTrigger render={
-                              <Button variant="ghost" size="icon" className="h-8 w-8 rounded-lg" />
-                            }>
+                            <DropdownMenuTrigger
+                              render={<Button variant="ghost" size="icon" className="h-8 w-8 rounded-lg" />}
+                            >
                               <MoreVertical className="h-4 w-4 text-muted-foreground" />
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end" className="w-[140px] premium-dropdown">

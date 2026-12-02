@@ -1,12 +1,22 @@
 "use client";
 
 import { useEffect, useState, Suspense } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useAuthStore } from "@/stores/auth-store";
-import { onSnapshotListener, deleteDocument } from "@/lib/firebase/firestore";
+import { onSnapshotListener, deleteDocument, where, orderBy } from "@/lib/firebase/firestore";
 import { formatCurrency } from "@/lib/utils";
-import { toSafeDate, formatSafeDate, compareDatesDesc, compareDatesAsc } from "@/lib/date-utils";
-import { Income, IncomeSource } from "@/types";
+import {
+  formatSafeDate,
+  compareDatesDesc,
+  compareDatesAsc,
+  getISTDayRangeBounds,
+  isWithinISTBounds,
+  toSafeDate,
+} from "@/lib/date-utils";
+import { calculateIncomeBreakdown } from "@/lib/financial-calculations";
+import { useCurrentISTMonth } from "@/hooks/use-current-month";
+import { Income } from "@/types";
 import { INCOME_SOURCES } from "@/lib/constants";
 import { PageHeader } from "@/components/shared/page-header";
 import { EmptyState } from "@/components/shared/empty-state";
@@ -38,10 +48,13 @@ import {
   Edit2,
   Trash2,
   Calendar as CalendarIcon,
+  CalendarDays,
+  History,
+  TrendingUp,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
-import { format, startOfMonth, endOfMonth, isWithinInterval } from "date-fns";
+import { format } from "date-fns";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Calendar } from "@/components/ui/calendar";
 
@@ -49,7 +62,9 @@ function IncomeContent() {
   const { user } = useAuthStore();
   const searchParams = useSearchParams();
   const action = searchParams.get("action");
-  const [loading, setLoading] = useState(true);
+  const currentMonth = useCurrentISTMonth();
+  const [loadedMonthKey, setLoadedMonthKey] = useState<string | null>(null);
+  const loading = loadedMonthKey !== currentMonth.monthKey;
   const [incomes, setIncomes] = useState<Income[]>([]);
 
   // Dialog States
@@ -61,13 +76,13 @@ function IncomeContent() {
   const [selectedSource, setSelectedSource] = useState<string>("all");
   const [sortOption, setSortOption] = useState<string>("date-desc");
 
-  // Date Range States
+  // Optional intra-month Date Range States
   const [dateRange, setDateRange] = useState<{ from: Date | undefined; to: Date | undefined }>({
     from: undefined,
     to: undefined,
   });
 
-  // Load Real-time Income
+  // Load Real-time Current Month Income (IST boundaries)
   useEffect(() => {
     if (!user) return;
 
@@ -75,13 +90,21 @@ function IncomeContent() {
       user.uid,
       "income",
       (docs) => {
-        setIncomes(docs as Income[]);
-        setLoading(false);
-      }
+        const monthOnly = (docs as Income[]).filter((i) =>
+          isWithinISTBounds(i.date, currentMonth.start, currentMonth.endExclusive)
+        );
+        setIncomes(monthOnly);
+        setLoadedMonthKey(currentMonth.monthKey);
+      },
+      [
+        where("date", ">=", currentMonth.startTimestamp),
+        where("date", "<", currentMonth.endTimestamp),
+        orderBy("date", "desc"),
+      ]
     );
 
     return () => unsubscribe();
-  }, [user]);
+  }, [user, currentMonth]);
 
   const handleDelete = async (id: string) => {
     if (!user) return;
@@ -107,33 +130,22 @@ function IncomeContent() {
     setFormOpen(true);
   };
 
-  // Source Summaries
-  const sourceTotals = INCOME_SOURCES.reduce((acc, src) => {
-    const total = incomes
-      .filter((i) => i.source === src.value)
-      .reduce((sum, i) => sum + i.amount, 0);
-    acc[src.value] = total;
-    return acc;
-  }, {} as Record<IncomeSource, number>);
+  // Current month source summaries
+  const { total: totalEarnings, bySource: sourceBreakdown } = calculateIncomeBreakdown(incomes);
 
-  const totalEarnings = incomes.reduce((sum, i) => sum + i.amount, 0);
-
-  // Filter & Sort Logics
+  // Filter & Sort within the current month
   const filteredIncomes = incomes
     .filter((i) => {
-      // 1. Search notes or source matching
       const matchesSearch =
         (i.notes || "").toLowerCase().includes(search.toLowerCase()) ||
         (i.source || "").toLowerCase().includes(search.toLowerCase());
 
-      // 2. Source matching
       const matchesSource = selectedSource === "all" || i.source === selectedSource;
 
-      // 3. Date range matching
       let matchesDate = true;
       if (dateRange.from && dateRange.to) {
-        const txDate = toSafeDate(i.date);
-        matchesDate = txDate ? isWithinInterval(txDate, { start: dateRange.from, end: dateRange.to }) : false;
+        const customBounds = getISTDayRangeBounds(dateRange.from, dateRange.to);
+        matchesDate = isWithinISTBounds(i.date, customBounds.start, customBounds.endExclusive);
       }
 
       return matchesSearch && matchesSource && matchesDate;
@@ -158,14 +170,32 @@ function IncomeContent() {
 
   return (
     <>
-      {/* Page Header */}
       <PageHeader
         title="Income"
-        description="Track and manage all your cash inflows."
+        description={`Showing cash inflows for ${currentMonth.label}. Access past months in Reports.`}
         action={
-          <Button onClick={handleAddNew} className="rounded-xl bg-primary hover:bg-primary/95 shadow-sm w-full sm:w-auto">
-            <Plus className="mr-2 h-4 w-4" /> Add Income
-          </Button>
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+            <Badge
+              variant="outline"
+              className="rounded-xl px-3 py-1.5 text-xs font-semibold border-emerald-500/25 bg-emerald-500/10 text-emerald-500 flex items-center gap-1.5"
+            >
+              <CalendarDays className="h-3.5 w-3.5" />
+              {currentMonth.label}
+            </Badge>
+            <Link
+              href="/reports"
+              className="inline-flex items-center justify-center rounded-xl border border-border bg-card hover:bg-accent px-3 py-2 text-xs font-semibold text-muted-foreground hover:text-foreground transition-colors"
+            >
+              <History className="mr-1.5 h-3.5 w-3.5" />
+              Past Months
+            </Link>
+            <Button
+              onClick={handleAddNew}
+              className="rounded-xl bg-primary hover:bg-primary/95 shadow-sm flex-1 sm:flex-initial"
+            >
+              <Plus className="mr-2 h-4 w-4" /> Add Income
+            </Button>
+          </div>
         }
       />
 
@@ -173,44 +203,60 @@ function IncomeContent() {
         <ListSkeleton rows={8} />
       ) : (
         <div className="space-y-6">
-          {/* Sources Quick Metrics */}
-          {incomes.length > 0 && (
-            <div className="flex gap-4 overflow-x-auto no-scrollbar pb-2 select-none">
-              {INCOME_SOURCES.filter((src) => sourceTotals[src.value] > 0).map((src) => {
-                const total = sourceTotals[src.value];
-                const percent = totalEarnings > 0 ? Math.round((total / totalEarnings) * 100) : 0;
-                return (
-                  <Card key={src.value} className="glass-card border-border min-w-[140px] p-4 shrink-0 hover:border-emerald-500/20 transition-all">
-                    <span className="text-xl">{src.icon}</span>
-                    <h3 className="text-xs font-semibold text-muted-foreground mt-2 capitalize">
-                      {src.label}
-                    </h3>
-                    <p className="text-sm font-bold text-emerald-500 mt-1">
-                      {formatCurrency(total)}
-                    </p>
-                    <Badge variant="secondary" className="text-[9px] mt-2 bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500/15 border-none">
-                      {percent}% of total
-                    </Badge>
-                  </Card>
-                );
-              })}
-            </div>
-          )}
+          {/* Current Month Summary & Source Quick Metrics */}
+          <div className="flex gap-4 overflow-x-auto no-scrollbar pb-2 select-none">
+            <Card className="glass-card border-emerald-500/25 bg-gradient-to-br from-emerald-500/10 via-transparent to-transparent min-w-[180px] p-4 shrink-0">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
+                  {currentMonth.label} Total
+                </span>
+                <TrendingUp className="h-4 w-4 text-emerald-500" />
+              </div>
+              <p className="text-lg font-black text-emerald-500 mt-2">
+                {formatCurrency(totalEarnings)}
+              </p>
+              <Badge
+                variant="secondary"
+                className="text-[9px] mt-2 bg-emerald-500/10 text-emerald-500 border-none"
+              >
+                {incomes.length} {incomes.length === 1 ? "entry" : "entries"}
+              </Badge>
+            </Card>
+
+            {sourceBreakdown.map((src) => (
+              <Card
+                key={src.key}
+                className="glass-card border-border min-w-[140px] p-4 shrink-0 hover:border-emerald-500/20 transition-all"
+              >
+                <span className="text-xl">{src.icon}</span>
+                <h3 className="text-xs font-semibold text-muted-foreground mt-2 capitalize">
+                  {src.label}
+                </h3>
+                <p className="text-sm font-bold text-emerald-500 mt-1">
+                  {formatCurrency(src.amount)}
+                </p>
+                <Badge
+                  variant="secondary"
+                  className="text-[9px] mt-2 bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500/15 border-none"
+                >
+                  {src.percentage}% of total
+                </Badge>
+              </Card>
+            ))}
+          </div>
 
           {/* Search, Filter, Sort Row */}
           <div className="flex flex-col sm:flex-row gap-3 items-center">
-            {/* Search */}
             <div className="relative w-full sm:flex-1">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               <Input
-                placeholder="Search income..."
+                placeholder={`Search ${currentMonth.label} income...`}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 className="pl-9 bg-card border-input rounded-xl"
               />
             </div>
 
-            {/* Filter Source */}
             <Select value={selectedSource} onValueChange={(val) => setSelectedSource(val || "all")}>
               <SelectTrigger className="w-full sm:w-[160px] bg-card border-input rounded-xl">
                 <Filter className="mr-2 h-3.5 w-3.5 text-muted-foreground" />
@@ -226,7 +272,6 @@ function IncomeContent() {
               </SelectContent>
             </Select>
 
-            {/* Sort */}
             <Select value={sortOption} onValueChange={(val) => setSortOption(val || "date-desc")}>
               <SelectTrigger className="w-full sm:w-[160px] bg-card border-input rounded-xl">
                 <ArrowUpDown className="mr-2 h-3.5 w-3.5 text-muted-foreground" />
@@ -240,26 +285,39 @@ function IncomeContent() {
               </SelectContent>
             </Select>
 
-            {/* Date Range Picker */}
             <Popover>
-              <PopoverTrigger render={
-                <Button variant="outline" className="w-full sm:w-auto rounded-xl border-input bg-card hover:bg-accent text-xs">
-                  <CalendarIcon className="mr-2 h-4 w-4" />
-                  {dateRange.from && dateRange.to
-                    ? `${format(dateRange.from, "LLL dd")} - ${format(dateRange.to, "LLL dd")}`
-                    : "Filter Date"}
-                </Button>
-              } />
+              <PopoverTrigger
+                render={
+                  <Button
+                    variant="outline"
+                    className="w-full sm:w-auto rounded-xl border-input bg-card hover:bg-accent text-xs"
+                  >
+                    <CalendarIcon className="mr-2 h-4 w-4" />
+                    {dateRange.from && dateRange.to
+                      ? `${format(dateRange.from, "LLL dd")} - ${format(dateRange.to, "LLL dd")}`
+                      : "Filter Days"}
+                  </Button>
+                }
+              />
               <PopoverContent className="w-auto p-0 border-border" align="end">
                 <div className="p-3 border-b border-border bg-card flex gap-2">
                   <Button
                     variant="ghost"
                     size="xs"
-                    onClick={() => setDateRange({ from: startOfMonth(new Date()), to: endOfMonth(new Date()) })}
+                    onClick={() =>
+                      setDateRange({
+                        from: currentMonth.start,
+                        to: new Date(currentMonth.endExclusive.getTime() - 1),
+                      })
+                    }
                   >
-                    This Month
+                    Full Month
                   </Button>
-                  <Button variant="ghost" size="xs" onClick={() => setDateRange({ from: undefined, to: undefined })}>
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    onClick={() => setDateRange({ from: undefined, to: undefined })}
+                  >
                     Clear
                   </Button>
                 </div>
@@ -276,11 +334,15 @@ function IncomeContent() {
           {/* Income Output */}
           {filteredIncomes.length === 0 ? (
             <EmptyState
-              title={incomes.length === 0 ? "No income recorded" : "No results found"}
+              title={
+                incomes.length === 0
+                  ? `No income recorded for ${currentMonth.label} yet.`
+                  : "No results found"
+              }
               description={
                 incomes.length === 0
-                  ? "Record your first income inflow by clicking the button above."
-                  : "Try clearing your filters or search terms."
+                  ? "Start by adding your first income entry. Historical records remain available in Reports."
+                  : `No income in ${currentMonth.label} matches your current search or filter criteria.`
               }
               actionLabel={incomes.length === 0 ? "Add Income" : undefined}
               onAction={incomes.length === 0 ? handleAddNew : undefined}
@@ -324,9 +386,9 @@ function IncomeContent() {
                           </div>
 
                           <DropdownMenu>
-                            <DropdownMenuTrigger render={
-                              <Button variant="ghost" size="icon" className="h-8 w-8 rounded-lg" />
-                            }>
+                            <DropdownMenuTrigger
+                              render={<Button variant="ghost" size="icon" className="h-8 w-8 rounded-lg" />}
+                            >
                               <MoreVertical className="h-4 w-4 text-muted-foreground" />
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end" className="w-[140px] premium-dropdown">

@@ -1,6 +1,9 @@
 import { Timestamp } from "firebase/firestore";
 import { format } from "date-fns";
 
+export const APP_TIMEZONE = "Asia/Kolkata";
+const IST_OFFSET_MS = 330 * 60 * 1000; // UTC+05:30 (fixed, no DST)
+
 export interface SerializedTimestamp {
   type?: string;
   seconds?: number;
@@ -19,6 +22,26 @@ export type DateInput =
   | { toMillis: () => number }
   | null
   | undefined;
+
+export interface ISTMonthBounds {
+  year: number;
+  month: number; // 1..12
+  monthKey: string; // YYYY-MM
+  label: string; // e.g. "December 2026"
+  start: Date;
+  endExclusive: Date;
+  startTimestamp: Timestamp;
+  endTimestamp: Timestamp;
+}
+
+export interface ISTPeriodBounds {
+  start: Date;
+  endExclusive: Date;
+  startTimestamp: Timestamp;
+  endTimestamp: Timestamp;
+  monthKeys: string[];
+  label: string;
+}
 
 const TIMESTAMP_OBJECT_KEYS = new Set([
   "type",
@@ -40,6 +63,21 @@ const DOCUMENT_DATE_FIELDS = new Set([
   "updatedAt",
   "timestamp",
 ]);
+
+const MONTH_NAMES = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
 
 function logInvalidDate(context: string, value: unknown): void {
   const valueType = value === null ? "null" : Array.isArray(value) ? "array" : typeof value;
@@ -299,7 +337,47 @@ export function toFirestoreTimestamp(value: unknown): Timestamp | null {
 }
 
 /**
- * Formats a date safely with date-fns, returning a fallback string if missing or invalid.
+ * Returns IST wall-clock components for a UTC Date instant.
+ */
+export function getISTDateParts(date: Date): {
+  year: number;
+  month: number; // 1..12
+  day: number; // 1..31
+  hours: number;
+  minutes: number;
+  seconds: number;
+} {
+  const shifted = new Date(date.getTime() + IST_OFFSET_MS);
+  return {
+    year: shifted.getUTCFullYear(),
+    month: shifted.getUTCMonth() + 1,
+    day: shifted.getUTCDate(),
+    hours: shifted.getUTCHours(),
+    minutes: shifted.getUTCMinutes(),
+    seconds: shifted.getUTCSeconds(),
+  };
+}
+
+/**
+ * Builds a Date whose local wall-clock getters match Asia/Kolkata time
+ * so date-fns format() produces deterministic IST output in any host timezone.
+ */
+export function toISTWallClockDate(date: Date): Date {
+  const parts = getISTDateParts(date);
+  return new Date(
+    parts.year,
+    parts.month - 1,
+    parts.day,
+    parts.hours,
+    parts.minutes,
+    parts.seconds,
+    0
+  );
+}
+
+/**
+ * Formats a date safely with date-fns in Asia/Kolkata (IST),
+ * returning a fallback string if missing or invalid.
  */
 export function formatSafeDate(
   value: unknown,
@@ -309,10 +387,233 @@ export function formatSafeDate(
   const d = toSafeDate(value);
   if (!d) return fallback;
   try {
-    return format(d, pattern);
+    return format(toISTWallClockDate(d), pattern);
   } catch {
     return fallback;
   }
+}
+
+export const formatISTDate = formatSafeDate;
+
+/**
+ * Formats a YYYY-MM month key into a human-readable label (e.g. "December 2026").
+ */
+export function formatMonthKeyLabel(monthKey: string): string {
+  const parsed = parseMonthKey(monthKey);
+  if (!parsed) return monthKey || "—";
+  return `${MONTH_NAMES[parsed.month - 1]} ${parsed.year}`;
+}
+
+/**
+ * Parses a "YYYY-MM" string into numeric year and 1-based month.
+ */
+export function parseMonthKey(monthKey: string): { year: number; month: number } | null {
+  const match = /^(\d{4})-(\d{2})$/.exec((monthKey || "").trim());
+  if (!match) return null;
+  const year = Number.parseInt(match[1], 10);
+  const month = Number.parseInt(match[2], 10);
+  if (!Number.isFinite(year) || !Number.isFinite(month) || month < 1 || month > 12) {
+    return null;
+  }
+  return { year, month };
+}
+
+/**
+ * Builds a "YYYY-MM" key from numeric year and 1-based month.
+ */
+export function toMonthKey(year: number, month: number): string {
+  const normalized = new Date(Date.UTC(year, month - 1, 1));
+  const y = normalized.getUTCFullYear();
+  const m = String(normalized.getUTCMonth() + 1).padStart(2, "0");
+  return `${y}-${m}`;
+}
+
+/**
+ * Returns the current (or reference) year, 1-based month, YYYY-MM key, and label in Asia/Kolkata.
+ */
+export function getISTYearMonth(referenceDate: Date = new Date()): {
+  year: number;
+  month: number;
+  monthKey: string;
+  label: string;
+} {
+  const { year, month } = getISTDateParts(referenceDate);
+  const monthKey = toMonthKey(year, month);
+  return {
+    year,
+    month,
+    monthKey,
+    label: formatMonthKeyLabel(monthKey),
+  };
+}
+
+/**
+ * Returns exact IST month boundaries:
+ * - start: First day of selected month at 00:00:00.000 IST
+ * - endExclusive: First day of next month at 00:00:00.000 IST (exclusive)
+ */
+export function getISTMonthBounds(year: number, month: number): ISTMonthBounds {
+  const startMs = Date.UTC(year, month - 1, 1, 0, 0, 0, 0) - IST_OFFSET_MS;
+  const endMs = Date.UTC(year, month, 1, 0, 0, 0, 0) - IST_OFFSET_MS;
+  const start = new Date(startMs);
+  const endExclusive = new Date(endMs);
+  const monthKey = toMonthKey(year, month);
+  return {
+    year,
+    month,
+    monthKey,
+    label: formatMonthKeyLabel(monthKey),
+    start,
+    endExclusive,
+    startTimestamp: Timestamp.fromDate(start),
+    endTimestamp: Timestamp.fromDate(endExclusive),
+  };
+}
+
+/**
+ * Returns IST month boundaries for a "YYYY-MM" key (defaults to current IST month if malformed).
+ */
+export function getISTMonthBoundsFromKey(monthKey: string): ISTMonthBounds {
+  const parsed = parseMonthKey(monthKey);
+  if (parsed) {
+    return getISTMonthBounds(parsed.year, parsed.month);
+  }
+  const current = getISTYearMonth();
+  return getISTMonthBounds(current.year, current.month);
+}
+
+/**
+ * Returns exact IST bounds for the previous calendar month relative to referenceDate.
+ */
+export function getISTPreviousMonthBounds(referenceDate: Date = new Date()): ISTMonthBounds {
+  const { year, month } = getISTYearMonth(referenceDate);
+  const prev = new Date(Date.UTC(year, month - 2, 1));
+  return getISTMonthBounds(prev.getUTCFullYear(), prev.getUTCMonth() + 1);
+}
+
+/**
+ * Returns exact IST bounds covering N consecutive calendar months ending with
+ * the current IST month (e.g., n=3 in Dec 2026 => Oct, Nov, Dec 2026).
+ */
+export function getISTLastNMonthsBounds(
+  monthsCount: number,
+  referenceDate: Date = new Date()
+): ISTPeriodBounds {
+  const safeCount = Math.max(1, Math.trunc(monthsCount));
+  const { year, month } = getISTYearMonth(referenceDate);
+  const startUtc = new Date(Date.UTC(year, month - safeCount, 1));
+  const startBounds = getISTMonthBounds(startUtc.getUTCFullYear(), startUtc.getUTCMonth() + 1);
+  const endBounds = getISTMonthBounds(year, month);
+
+  const monthKeys = getISTMonthKeysInRange(startBounds.start, endBounds.endExclusive);
+  return {
+    start: startBounds.start,
+    endExclusive: endBounds.endExclusive,
+    startTimestamp: startBounds.startTimestamp,
+    endTimestamp: endBounds.endTimestamp,
+    monthKeys,
+    label:
+      safeCount === 1
+        ? endBounds.label
+        : `${startBounds.label} – ${endBounds.label}`,
+  };
+}
+
+/**
+ * Returns exact IST day-level boundaries [00:00:00 IST on from, 00:00:00 IST on day after to)
+ * using the calendar Year/Month/Day of the given Date inputs (avoiding UTC off-by-one shifts).
+ */
+export function getISTDayRangeBounds(from: Date, to: Date): ISTPeriodBounds {
+  const fromUtcDay = Date.UTC(from.getFullYear(), from.getMonth(), from.getDate());
+  const toUtcDay = Date.UTC(to.getFullYear(), to.getMonth(), to.getDate());
+  const [startDate, endDate] = fromUtcDay <= toUtcDay ? [from, to] : [to, from];
+
+  const startMs =
+    Date.UTC(startDate.getFullYear(), startDate.getMonth(), startDate.getDate(), 0, 0, 0, 0) -
+    IST_OFFSET_MS;
+  const endMs =
+    Date.UTC(endDate.getFullYear(), endDate.getMonth(), endDate.getDate() + 1, 0, 0, 0, 0) -
+    IST_OFFSET_MS;
+
+  const start = new Date(startMs);
+  const endExclusive = new Date(endMs);
+  const monthKeys = getISTMonthKeysInRange(start, endExclusive);
+
+  return {
+    start,
+    endExclusive,
+    startTimestamp: Timestamp.fromDate(start),
+    endTimestamp: Timestamp.fromDate(endExclusive),
+    monthKeys,
+    label: `${formatSafeDate(start, "MMM dd, yyyy")} – ${formatSafeDate(
+      new Date(endMs - 1),
+      "MMM dd, yyyy"
+    )}`,
+  };
+}
+
+/**
+ * Anchors a calendar-picked Date at 12:00:00 IST of its chosen calendar day
+ * so storing it never shifts backward/forward across midnight in UTC/other timezones.
+ */
+export function toISTCalendarDate(pickedDate: Date): Date {
+  const parts = getISTDateParts(new Date());
+  const pickedY = pickedDate.getFullYear();
+  const pickedM = pickedDate.getMonth() + 1;
+  const pickedD = pickedDate.getDate();
+
+  // Preserve current time-of-day if user picked today's IST date
+  if (pickedY === parts.year && pickedM === parts.month && pickedD === parts.day) {
+    return new Date();
+  }
+
+  return new Date(Date.UTC(pickedY, pickedM - 1, pickedD, 12, 0, 0, 0) - IST_OFFSET_MS);
+}
+
+/**
+ * Checks whether a date value falls within [start, endExclusive) in milliseconds.
+ */
+export function isWithinISTBounds(value: unknown, start: Date, endExclusive: Date): boolean {
+  const ms = toSafeMillis(value);
+  if (ms === null) return false;
+  return ms >= start.getTime() && ms < endExclusive.getTime();
+}
+
+/**
+ * Extracts the "YYYY-MM" month key in Asia/Kolkata for any date value.
+ */
+export function getISTMonthKeyFromDate(value: unknown): string | null {
+  const d = toSafeDate(value);
+  if (!d) return null;
+  const { year, month } = getISTDateParts(d);
+  return toMonthKey(year, month);
+}
+
+/**
+ * Lists all "YYYY-MM" month keys overlapping [start, endExclusive) in chronological order.
+ */
+export function getISTMonthKeysInRange(start: Date, endExclusive: Date): string[] {
+  if (endExclusive.getTime() <= start.getTime()) return [];
+  const startParts = getISTDateParts(start);
+  const lastInclusive = new Date(endExclusive.getTime() - 1);
+  const endParts = getISTDateParts(lastInclusive);
+
+  const keys: string[] = [];
+  let cursorYear = startParts.year;
+  let cursorMonth = startParts.month;
+
+  while (
+    cursorYear < endParts.year ||
+    (cursorYear === endParts.year && cursorMonth <= endParts.month)
+  ) {
+    keys.push(toMonthKey(cursorYear, cursorMonth));
+    cursorMonth += 1;
+    if (cursorMonth > 12) {
+      cursorMonth = 1;
+      cursorYear += 1;
+    }
+  }
+  return keys;
 }
 
 /**

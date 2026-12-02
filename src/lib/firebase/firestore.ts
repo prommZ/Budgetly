@@ -13,6 +13,8 @@ import {
   limit,
   onSnapshot,
   Timestamp,
+  getAggregateFromServer,
+  sum,
   QueryConstraint,
   DocumentData,
   Unsubscribe,
@@ -411,6 +413,40 @@ export async function addAuditLog(
     });
   } catch (err) {
     console.error("Failed to add audit log:", err);
+  }
+}
+
+// ─── Efficient Server Aggregation (sum of amount) ────────
+export async function getCollectionAmountSum(
+  uid: string,
+  collectionName: string
+): Promise<number | null> {
+  const store = useNetworkStore.getState();
+  if (!store.isOnline) {
+    return null;
+  }
+
+  try {
+    const colRef = getCollectionRef(uid, collectionName);
+    const snapshot = await getAggregateFromServer(colRef, {
+      total: sum("amount"),
+    });
+    const baseTotal = Number(snapshot.data().total || 0);
+
+    // Adjust for any offline-queued adds not yet synced to Firestore
+    const queue = syncQueue.getQueue(uid);
+    let delta = 0;
+    for (const op of queue) {
+      if (op.collectionName !== collectionName) continue;
+      if (op.action === "add" && typeof op.data?.amount === "number") {
+        delta += op.data.amount;
+      }
+    }
+
+    return baseTotal + delta;
+  } catch (err) {
+    console.warn(`Unable to compute aggregate sum for ${collectionName}:`, err);
+    return null;
   }
 }
 

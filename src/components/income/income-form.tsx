@@ -32,7 +32,7 @@ import { format } from "date-fns";
 import { CalendarIcon, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Timestamp } from "firebase/firestore";
-import { DateInput, toSafeDate } from "@/lib/date-utils";
+import { DateInput, toISTCalendarDate, toSafeDate } from "@/lib/date-utils";
 
 interface IncomeFormProps {
   open: boolean;
@@ -206,7 +206,7 @@ export function IncomeForm({
                     <Calendar
                       mode="single"
                       selected={field.value}
-                      onSelect={(date) => field.onChange(date || new Date())}
+                      onSelect={(date) => field.onChange(date ? toISTCalendarDate(date) : new Date())}
                       className="bg-card text-foreground border-none"
                     />
                   </PopoverContent>

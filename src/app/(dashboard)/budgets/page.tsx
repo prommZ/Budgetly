@@ -1,12 +1,21 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useAuthStore } from "@/stores/auth-store";
-import { onSnapshotListener, deleteDocument, updateDocument, getDocuments } from "@/lib/firebase/firestore";
-import { formatCurrency, calculatePercentage, getCurrentMonth, getMonthLabel } from "@/lib/utils";
-import { toSafeDate } from "@/lib/date-utils";
-import { Budget } from "@/types";
-import { EXPENSE_CATEGORIES } from "@/lib/constants";
+import {
+  onSnapshotListener,
+  deleteDocument,
+  updateDocument,
+  getDocuments,
+  where,
+  orderBy,
+} from "@/lib/firebase/firestore";
+import { formatCurrency } from "@/lib/utils";
+import { getISTMonthBoundsFromKey, isWithinISTBounds } from "@/lib/date-utils";
+import { calculateBudgetSummary } from "@/lib/financial-calculations";
+import { useCurrentISTMonth } from "@/hooks/use-current-month";
+import { Budget, Expense } from "@/types";
 import { PageHeader } from "@/components/shared/page-header";
 import { EmptyState } from "@/components/shared/empty-state";
 import { BudgetForm } from "@/components/budgets/budget-form";
@@ -30,65 +39,101 @@ import {
   AlertTriangle,
   Flame,
   RefreshCw,
+  History,
+  Lock,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
-import { format } from "date-fns";
 import { Input } from "@/components/ui/input";
 
 export default function BudgetsPage() {
   const { user } = useAuthStore();
-  const [loading, setLoading] = useState(true);
+  const currentMonth = useCurrentISTMonth();
+  const [loadedMonth, setLoadedMonth] = useState<string | null>(null);
   const [budgets, setBudgets] = useState<Budget[]>([]);
+  const [monthExpenses, setMonthExpenses] = useState<Expense[]>([]);
   const [syncing, setSyncing] = useState(false);
 
   // Dialog & Edit states
   const [formOpen, setFormOpen] = useState(false);
   const [selectedBudget, setSelectedBudget] = useState<Budget | null>(null);
 
-  // Month state
-  const [selectedMonth, setSelectedMonth] = useState<string>(getCurrentMonth());
+  // Month state — automatically follows current IST month unless user switches manually
+  const [manualMonth, setManualMonth] = useState<string | null>(null);
+  const selectedMonth = manualMonth || currentMonth.monthKey;
+  const loading = loadedMonth !== selectedMonth;
+  const isCurrentActiveMonth = selectedMonth === currentMonth.monthKey;
+  const selectedBounds = useMemo(
+    () => getISTMonthBoundsFromKey(selectedMonth),
+    [selectedMonth]
+  );
 
-  // Listen to Budgets
+  // Listen strictly to selectedMonth budgets and selectedMonth IST expenses
   useEffect(() => {
     if (!user) return;
 
-    const unsubscribe = onSnapshotListener(
+    const unsubBudgets = onSnapshotListener(
       user.uid,
       "budgets",
       (docs) => {
-        // Filter budgets client-side by month for active selections
-        setBudgets(docs as Budget[]);
-        setLoading(false);
-      }
+        const filtered = (docs as Budget[]).filter((b) => b.month === selectedMonth);
+        setBudgets(filtered);
+        setLoadedMonth(selectedMonth);
+      },
+      [where("month", "==", selectedMonth)]
     );
 
-    return () => unsubscribe();
-  }, [user]);
+    const unsubExpenses = onSnapshotListener(
+      user.uid,
+      "expenses",
+      (docs) => {
+        const filtered = (docs as Expense[]).filter((e) =>
+          isWithinISTBounds(e.date, selectedBounds.start, selectedBounds.endExclusive)
+        );
+        setMonthExpenses(filtered);
+      },
+      [
+        where("date", ">=", selectedBounds.startTimestamp),
+        where("date", "<", selectedBounds.endTimestamp),
+        orderBy("date", "desc"),
+      ]
+    );
 
-  // Recalculate/Sync all budgets for the selected month to ensure accuracy with current expenses
+    return () => {
+      unsubBudgets();
+      unsubExpenses();
+    };
+  }, [user, selectedMonth, selectedBounds]);
+
+  // Live budget utilization computed strictly from selectedMonth's expenses
+  const budgetSummary = useMemo(
+    () => calculateBudgetSummary(budgets, monthExpenses, [selectedMonth]),
+    [budgets, monthExpenses, selectedMonth]
+  );
+
+  // Persist synchronized spent totals to Firestore budget documents for selectedMonth
   const handleSyncBudgets = async () => {
     if (!user) return;
     setSyncing(true);
     try {
-      // 1. Get all expenses for current month
-      const allExpenses = await getDocuments(user.uid, "expenses");
-      const currentMonthExpenses = allExpenses.filter((exp: any) => {
-        const expDate = toSafeDate(exp.date);
-        return expDate ? format(expDate, "yyyy-MM") === selectedMonth : false;
-      });
+      const freshExpenses = (await getDocuments(user.uid, "expenses", [
+        where("date", ">=", selectedBounds.startTimestamp),
+        where("date", "<", selectedBounds.endTimestamp),
+      ])) as Expense[];
 
-      // 2. Loop and update each budget limit spent total
-      const activeBudgets = budgets.filter((b) => b.month === selectedMonth);
-      for (const budget of activeBudgets) {
-        const spent = currentMonthExpenses
-          .filter((exp: any) => exp.category === budget.category)
-          .reduce((sum: number, exp: any) => sum + exp.amount, 0);
+      const validMonthExpenses = freshExpenses.filter((exp) =>
+        isWithinISTBounds(exp.date, selectedBounds.start, selectedBounds.endExclusive)
+      );
+
+      for (const budget of budgets) {
+        const spent = validMonthExpenses
+          .filter((exp) => exp.category === budget.category)
+          .reduce((sum, exp) => sum + (Number(exp.amount) || 0), 0);
 
         await updateDocument(user.uid, "budgets", budget.id, { spent });
       }
 
-      toast.success("Budgets synchronized successfully");
+      toast.success(`Budgets synchronized for ${selectedBounds.label}`);
     } catch (err) {
       console.error(err);
       toast.error("Failed to synchronize budgets");
@@ -118,16 +163,6 @@ export default function BudgetsPage() {
   const handleAddNew = () => {
     setSelectedBudget(null);
     setFormOpen(true);
-  };
-
-  const getCategoryIcon = (category: string) => {
-    const match = EXPENSE_CATEGORIES.find((c) => c.value === category);
-    return match ? match.icon : "📦";
-  };
-
-  const getCategoryLabel = (category: string) => {
-    const match = EXPENSE_CATEGORIES.find((c) => c.value === category);
-    return match ? match.label : "Other";
   };
 
   const getBudgetBadge = (percent: number) => {
@@ -166,19 +201,27 @@ export default function BudgetsPage() {
     return "bg-emerald-500";
   };
 
-  // Filter budgets by the selected month
-  const filteredBudgets = budgets.filter((b) => b.month === selectedMonth);
-
   return (
     <>
-      {/* Page Header */}
       <PageHeader
         title="Budgets"
-        description="Set and manage monthly limits per expense category."
+        description={`Monthly budget cycle for ${selectedBounds.label}. Every new month starts fresh at ₹0.`}
         action={
-          <Button onClick={handleAddNew} className="rounded-xl bg-primary hover:bg-primary/95 shadow-sm w-full sm:w-auto">
-            <Plus className="mr-2 h-4 w-4" /> Create Budget
-          </Button>
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+            <Link
+              href="/reports"
+              className="inline-flex items-center justify-center rounded-xl border border-border bg-card hover:bg-accent px-3 py-2 text-xs font-semibold text-muted-foreground hover:text-foreground transition-colors"
+            >
+              <History className="mr-1.5 h-3.5 w-3.5" />
+              Historical Budgets
+            </Link>
+            <Button
+              onClick={handleAddNew}
+              className="rounded-xl bg-primary hover:bg-primary/95 shadow-sm flex-1 sm:flex-initial"
+            >
+              <Plus className="mr-2 h-4 w-4" /> Create Budget
+            </Button>
+          </div>
         }
       />
 
@@ -190,22 +233,52 @@ export default function BudgetsPage() {
         </div>
       ) : (
         <div className="space-y-6">
-          {/* Controls Bar: Month Selector & Sync Button */}
+          {/* Controls Bar: Month Selector & Cycle Status */}
           <div className="flex flex-col sm:flex-row justify-between items-center gap-4 bg-card/40 p-4 rounded-2xl border border-border">
-            <div className="flex items-center gap-3 w-full sm:w-auto">
+            <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
               <CalendarDays className="h-5 w-5 text-muted-foreground" />
               <div className="flex flex-col">
-                <span className="text-[10px] text-muted-foreground uppercase font-semibold">Active Period</span>
-                <span className="text-sm font-semibold select-none">{getMonthLabel(selectedMonth)}</span>
+                <span className="text-[10px] text-muted-foreground uppercase font-semibold">
+                  Selected Budget Cycle
+                </span>
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-semibold select-none">{selectedBounds.label}</span>
+                  {isCurrentActiveMonth ? (
+                    <Badge className="bg-emerald-500/10 text-emerald-500 border-emerald-500/20 text-[10px]">
+                      Active Month
+                    </Badge>
+                  ) : (
+                    <Badge
+                      variant="outline"
+                      className="text-amber-500 border-amber-500/30 bg-amber-500/10 text-[10px] flex items-center gap-1"
+                    >
+                      <Lock className="h-2.5 w-2.5" /> Closed Cycle
+                    </Badge>
+                  )}
+                </div>
               </div>
               <Input
                 type="month"
                 value={selectedMonth}
-                onChange={(e) => setSelectedMonth(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setManualMonth(val === currentMonth.monthKey ? null : val);
+                }}
                 className="ml-auto sm:ml-4 w-[160px] h-9 bg-background/50 border-input rounded-xl text-xs"
               />
+              {!isCurrentActiveMonth && (
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => setManualMonth(null)}
+                  className="text-primary text-xs"
+                >
+                  Back to {currentMonth.label}
+                </Button>
+              )}
             </div>
-            {filteredBudgets.length > 0 && (
+
+            {budgets.length > 0 && (
               <Button
                 variant="outline"
                 size="sm"
@@ -219,48 +292,84 @@ export default function BudgetsPage() {
             )}
           </div>
 
+          {/* Monthly Budget Totals Overview */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 select-none">
+            <Card className="glass-card border-border p-4">
+              <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider block">
+                Budget Allocated
+              </span>
+              <p className="text-lg font-bold text-foreground mt-1">
+                {formatCurrency(budgetSummary.allocated)}
+              </p>
+            </Card>
+            <Card className="glass-card border-border p-4">
+              <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider block">
+                Budget Utilized
+              </span>
+              <p className="text-lg font-bold text-primary mt-1">
+                {formatCurrency(budgetSummary.utilized)}
+              </p>
+            </Card>
+            <Card className="glass-card border-border p-4">
+              <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider block">
+                Remaining Budget
+              </span>
+              <p className="text-lg font-bold text-emerald-500 mt-1">
+                {formatCurrency(budgetSummary.remaining)}
+              </p>
+            </Card>
+            <Card className="glass-card border-border p-4">
+              <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider block">
+                Utilization Rate
+              </span>
+              <p className="text-lg font-bold text-sky-500 mt-1">
+                {budgetSummary.utilizationPercent}%
+              </p>
+            </Card>
+          </div>
+
           {/* Budgets Output Grid */}
-          {filteredBudgets.length === 0 ? (
+          {budgetSummary.rows.length === 0 ? (
             <EmptyState
-              title="No budgets set for this month"
-              description="Gain control of your spending. Set up a budget limit for a category today."
+              title={`No budgets allocated for ${selectedBounds.label}`}
+              description={
+                isCurrentActiveMonth
+                  ? `Your ${selectedBounds.label} budget cycle starts fresh at ₹0. Previous months' budgets remain saved in Reports.`
+                  : `No budgets were recorded for ${selectedBounds.label}.`
+              }
               actionLabel="Create Budget"
               onAction={handleAddNew}
             />
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 select-none">
               <AnimatePresence>
-                {filteredBudgets.map((budget) => {
-                  const spent = budget.spent || 0;
-                  const limit = budget.limit;
-                  const percent = calculatePercentage(spent, limit);
-                  const remaining = Math.max(0, limit - spent);
-                  const isExceeded = spent > limit;
+                {budgetSummary.rows.map((row) => {
+                  const sourceBudget = budgets.find((b) => b.id === row.id)!;
+                  const percent = row.utilizationPercent;
 
                   return (
                     <motion.div
-                      key={budget.id}
+                      key={row.id}
                       initial={{ opacity: 0, scale: 0.95 }}
                       animate={{ opacity: 1, scale: 1 }}
                       exit={{ opacity: 0, scale: 0.95 }}
                       transition={{ duration: 0.25 }}
                     >
                       <Card className="glass-card border-border relative overflow-hidden group hover:border-primary/20 transition-all">
-                        {/* Status bar glow top */}
                         <div className={`h-1 w-full absolute top-0 left-0 ${getProgressColor(percent)}`} />
 
                         <CardHeader className="pb-3 pt-5">
                           <div className="flex items-start justify-between">
                             <div className="flex items-center gap-2.5">
                               <div className="h-10 w-10 rounded-2xl bg-background border border-border flex items-center justify-center text-lg shadow-sm">
-                                {getCategoryIcon(budget.category)}
+                                {row.categoryIcon}
                               </div>
                               <div>
                                 <CardTitle className="text-base capitalize">
-                                  {getCategoryLabel(budget.category)}
+                                  {row.categoryLabel}
                                 </CardTitle>
                                 <CardDescription className="text-xs">
-                                  {budget.month} Limit
+                                  {row.monthLabel} Limit
                                 </CardDescription>
                               </div>
                             </div>
@@ -268,20 +377,20 @@ export default function BudgetsPage() {
                             <div className="flex items-center gap-2">
                               {getBudgetBadge(percent)}
                               <DropdownMenu>
-                                <DropdownMenuTrigger render={
-                                  <Button variant="ghost" size="icon" className="h-7 w-7 rounded-lg" />
-                                }>
+                                <DropdownMenuTrigger
+                                  render={<Button variant="ghost" size="icon" className="h-7 w-7 rounded-lg" />}
+                                >
                                   <MoreVertical className="h-4 w-4 text-muted-foreground" />
                                 </DropdownMenuTrigger>
                                 <DropdownMenuContent align="end" className="w-[120px] premium-dropdown">
                                   <DropdownMenuItem
-                                    onClick={() => handleEdit(budget)}
+                                    onClick={() => handleEdit(sourceBudget)}
                                     className="flex items-center gap-2 cursor-pointer text-xs font-semibold"
                                   >
                                     <Edit2 className="h-3 w-3" /> Edit Limit
                                   </DropdownMenuItem>
                                   <DropdownMenuItem
-                                    onClick={() => handleDelete(budget.id)}
+                                    onClick={() => handleDelete(row.id)}
                                     className="flex items-center gap-2 text-destructive cursor-pointer hover:bg-destructive/10 text-xs font-semibold"
                                   >
                                     <Trash2 className="h-3 w-3" /> Delete
@@ -293,22 +402,28 @@ export default function BudgetsPage() {
                         </CardHeader>
 
                         <CardContent className="space-y-4">
-                          {/* Financial Spent values */}
                           <div className="flex justify-between items-baseline">
                             <span className="text-2xl font-bold tracking-tight text-foreground">
-                              {formatCurrency(spent)}
+                              {formatCurrency(row.spent)}
                             </span>
                             <span className="text-xs text-muted-foreground">
-                              Limit: {formatCurrency(limit)}
+                              Limit: {formatCurrency(row.allocated)}
                             </span>
                           </div>
 
-                          {/* Progress slider */}
                           <div className="space-y-1">
-                            <Progress value={percent} className="h-2 bg-muted" indicatorClassName={getProgressColor(percent)} />
+                            <Progress
+                              value={Math.min(100, percent)}
+                              className="h-2 bg-muted"
+                              indicatorClassName={getProgressColor(percent)}
+                            />
                             <div className="flex justify-between text-[10px] text-muted-foreground">
                               <span>{percent}% Used</span>
-                              <span>{isExceeded ? "Limit Exceeded" : `${formatCurrency(remaining)} Remaining`}</span>
+                              <span>
+                                {row.isExceeded
+                                  ? `Exceeded by ${formatCurrency(row.spent - row.allocated)}`
+                                  : `${formatCurrency(row.remaining)} Remaining`}
+                              </span>
                             </div>
                           </div>
                         </CardContent>
@@ -327,6 +442,7 @@ export default function BudgetsPage() {
         open={formOpen}
         onOpenChange={setFormOpen}
         budgetId={selectedBudget?.id}
+        defaultMonth={selectedMonth}
         initialData={
           selectedBudget
             ? {

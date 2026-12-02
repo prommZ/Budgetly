@@ -1,111 +1,323 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useAuthStore } from "@/stores/auth-store";
-import { onSnapshotListener } from "@/lib/firebase/firestore";
+import { getDocuments, onSnapshotListener, orderBy, where } from "@/lib/firebase/firestore";
 import { formatCurrency } from "@/lib/utils";
-import { toSafeDate, formatSafeDate } from "@/lib/date-utils";
-import { exportPDF, exportExcel } from "@/lib/report-generator";
-import { Expense, Income } from "@/types";
+import {
+  compareDatesDesc,
+  formatMonthKeyLabel,
+  formatSafeDate,
+  getISTDayRangeBounds,
+  getISTLastNMonthsBounds,
+  getISTPreviousMonthBounds,
+  ISTPeriodBounds,
+  isWithinISTBounds,
+} from "@/lib/date-utils";
+import {
+  buildMonthlyComparisonSeries,
+  calculateBudgetSummary,
+  calculateExpenseBreakdown,
+  calculateIncomeBreakdown,
+  calculatePeriodFinancialSummary,
+} from "@/lib/financial-calculations";
+import { useCurrentISTMonth } from "@/hooks/use-current-month";
+import { exportCSV, exportExcel, exportPDF, ReportExportPayload } from "@/lib/report-generator";
+import { Budget, Expense, Income } from "@/types";
 import { PageHeader } from "@/components/shared/page-header";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Progress } from "@/components/ui/progress";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   FileText,
+  FileSpreadsheet,
   Download,
   Calendar as CalendarIcon,
   Printer,
   TrendingUp,
   TrendingDown,
   PiggyBank,
+  Target,
+  Percent,
+  Wallet,
+  Filter,
 } from "lucide-react";
 import {
-  format,
-  startOfMonth,
-  endOfMonth,
-  subMonths,
-  isWithinInterval,
-} from "date-fns";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Calendar } from "@/components/ui/calendar";
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  PieChart,
+  Pie,
+  Cell,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Legend,
+} from "recharts";
 import { toast } from "sonner";
+
+type PresetType = "this-month" | "last-month" | "last-3-months" | "last-4-months" | "custom";
 
 export default function ReportsPage() {
   const { user, profile } = useAuthStore();
+  const currentMonth = useCurrentISTMonth();
+
+  const [preset, setPreset] = useState<PresetType>("this-month");
+  const [customStartInput, setCustomStartInput] = useState<string>(() =>
+    formatSafeDate(currentMonth.start, "yyyy-MM-dd")
+  );
+  const [customEndInput, setCustomEndInput] = useState<string>(() =>
+    formatSafeDate(new Date(currentMonth.endExclusive.getTime() - 1), "yyyy-MM-dd")
+  );
+  const [appliedCustomBounds, setAppliedCustomBounds] = useState<ISTPeriodBounds | null>(null);
+
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [incomes, setIncomes] = useState<Income[]>([]);
+  const [budgets, setBudgets] = useState<Budget[]>([]);
+  const [loadedPeriodKey, setLoadedPeriodKey] = useState<string | null>(null);
+  const [mounted, setMounted] = useState<boolean>(false);
+  const [budgetMonthFilter, setBudgetMonthFilter] = useState<string>("all");
 
-  // Selected date ranges for report
-  const [dateRange, setDateRange] = useState<{ from: Date; to: Date }>({
-    from: startOfMonth(new Date()),
-    to: endOfMonth(new Date()),
-  });
+  useEffect(() => {
+    const t = setTimeout(() => setMounted(true), 0);
+    return () => clearTimeout(t);
+  }, []);
 
-  // Load Real-time Data
+  // Compute active IST reporting bounds based on preset or applied custom filter
+  const activePeriod: ISTPeriodBounds = useMemo(() => {
+    if (preset === "last-month") {
+      const prev = getISTPreviousMonthBounds(currentMonth.start);
+      return {
+        start: prev.start,
+        endExclusive: prev.endExclusive,
+        startTimestamp: prev.startTimestamp,
+        endTimestamp: prev.endTimestamp,
+        monthKeys: [prev.monthKey],
+        label: prev.label,
+      };
+    }
+    if (preset === "last-3-months") {
+      return getISTLastNMonthsBounds(3, currentMonth.start);
+    }
+    if (preset === "last-4-months") {
+      return getISTLastNMonthsBounds(4, currentMonth.start);
+    }
+    if (preset === "custom" && appliedCustomBounds) {
+      return appliedCustomBounds;
+    }
+    // Default: This Month
+    return {
+      start: currentMonth.start,
+      endExclusive: currentMonth.endExclusive,
+      startTimestamp: currentMonth.startTimestamp,
+      endTimestamp: currentMonth.endTimestamp,
+      monthKeys: [currentMonth.monthKey],
+      label: currentMonth.label,
+    };
+  }, [preset, appliedCustomBounds, currentMonth]);
+
+  const activePeriodKey = `${activePeriod.start.getTime()}_${activePeriod.endExclusive.getTime()}`;
+  const loading = loadedPeriodKey !== activePeriodKey;
+  const effectiveBudgetMonthFilter = activePeriod.monthKeys.includes(budgetMonthFilter)
+    ? budgetMonthFilter
+    : "all";
+
+  // Query Firestore efficiently for ONLY the selected reporting period & months
   useEffect(() => {
     if (!user) return;
 
     const unsubExpenses = onSnapshotListener(
       user.uid,
       "expenses",
-      (docs) => setExpenses(docs as Expense[])
+      (docs) => {
+        const filtered = (docs as Expense[]).filter((e) =>
+          isWithinISTBounds(e.date, activePeriod.start, activePeriod.endExclusive)
+        );
+        setExpenses(filtered);
+        setLoadedPeriodKey(activePeriodKey);
+      },
+      [
+        where("date", ">=", activePeriod.startTimestamp),
+        where("date", "<", activePeriod.endTimestamp),
+        orderBy("date", "desc"),
+      ]
     );
 
     const unsubIncomes = onSnapshotListener(
       user.uid,
       "income",
       (docs) => {
-        setIncomes(docs as Income[]);
-      }
+        const filtered = (docs as Income[]).filter((i) =>
+          isWithinISTBounds(i.date, activePeriod.start, activePeriod.endExclusive)
+        );
+        setIncomes(filtered);
+      },
+      [
+        where("date", ">=", activePeriod.startTimestamp),
+        where("date", "<", activePeriod.endTimestamp),
+        orderBy("date", "desc"),
+      ]
     );
 
+    let unsubBudgets: (() => void) | undefined;
+    let active = true;
+
+    if (activePeriod.monthKeys.length > 0 && activePeriod.monthKeys.length <= 30) {
+      unsubBudgets = onSnapshotListener(
+        user.uid,
+        "budgets",
+        (docs) => {
+          const allowed = new Set(activePeriod.monthKeys);
+          setBudgets((docs as Budget[]).filter((b) => allowed.has(b.month)));
+        },
+        [where("month", "in", activePeriod.monthKeys)]
+      );
+    } else if (activePeriod.monthKeys.length > 30) {
+      // Chunk large multi-year custom ranges into <=30 month slices
+      (async () => {
+        const results: Budget[] = [];
+        for (let i = 0; i < activePeriod.monthKeys.length; i += 30) {
+          const chunk = activePeriod.monthKeys.slice(i, i + 30);
+          const docs = (await getDocuments(user.uid, "budgets", [
+            where("month", "in", chunk),
+          ])) as Budget[];
+          results.push(...docs);
+        }
+        if (active) setBudgets(results);
+      })();
+    }
+
     return () => {
+      active = false;
       unsubExpenses();
       unsubIncomes();
+      if (unsubBudgets) unsubBudgets();
     };
-  }, [user]);
+  }, [user, activePeriod, activePeriodKey]);
 
-  // Filters list according to selected date range
-  const filteredExpenses = expenses.filter((e) => {
-    const txDate = toSafeDate(e.date);
-    return txDate ? isWithinInterval(txDate, { start: dateRange.from, end: dateRange.to }) : false;
-  });
-
-  const filteredIncomes = incomes.filter((i) => {
-    const txDate = toSafeDate(i.date);
-    return txDate ? isWithinInterval(txDate, { start: dateRange.from, end: dateRange.to }) : false;
-  });
-
-  // Calculation metrics
-  const totalIncome = filteredIncomes.reduce((sum, item) => sum + item.amount, 0);
-  const totalExpense = filteredExpenses.reduce((sum, item) => sum + item.amount, 0);
-  const totalSavings = Math.max(0, totalIncome - totalExpense);
-  const savingsRate = totalIncome > 0 ? Math.round((totalSavings / totalIncome) * 100) : 0;
-
-  // Compile export data schema
-  const getExportData = () => {
-    return {
-      userName: profile?.fullName || profile?.username || user?.displayName || "Budgetly User",
-      userEmail: user?.email || "",
-      startDate: dateRange.from,
-      endDate: dateRange.to,
-      expenses: filteredExpenses,
-      incomes: filteredIncomes,
-      totalIncome,
-      totalExpense,
-      totalSavings,
-      savingsRate,
-    };
+  const handleApplyCustomRange = () => {
+    if (!customStartInput || !customEndInput) {
+      toast.error("Please select both a start date and an end date.");
+      return;
+    }
+    const [sy, sm, sd] = customStartInput.split("-").map((n) => Number.parseInt(n, 10));
+    const [ey, em, ed] = customEndInput.split("-").map((n) => Number.parseInt(n, 10));
+    if (!sy || !sm || !sd || !ey || !em || !ed) {
+      toast.error("Invalid custom date range.");
+      return;
+    }
+    const startLocal = new Date(sy, sm - 1, sd);
+    const endLocal = new Date(ey, em - 1, ed);
+    const bounds = getISTDayRangeBounds(startLocal, endLocal);
+    setAppliedCustomBounds(bounds);
+    setPreset("custom");
+    toast.success(`Applied filter: ${bounds.label}`);
   };
+
+  // Financial Calculations
+  const summary = useMemo(
+    () =>
+      calculatePeriodFinancialSummary(
+        expenses,
+        incomes,
+        budgets,
+        activePeriod.monthKeys
+      ),
+    [expenses, incomes, budgets, activePeriod.monthKeys]
+  );
+
+  const expenseBreakdown = useMemo(() => calculateExpenseBreakdown(expenses), [expenses]);
+  const incomeBreakdown = useMemo(() => calculateIncomeBreakdown(incomes), [incomes]);
+
+  const budgetSummary = useMemo(
+    () => calculateBudgetSummary(budgets, expenses, activePeriod.monthKeys),
+    [budgets, expenses, activePeriod.monthKeys]
+  );
+
+  const monthlyComparison = useMemo(
+    () =>
+      buildMonthlyComparisonSeries(
+        activePeriod.monthKeys,
+        expenses,
+        incomes,
+        budgets,
+        true
+      ),
+    [activePeriod.monthKeys, expenses, incomes, budgets]
+  );
+
+  // Filtered historical budget table rows if user drills into one month
+  const visibleBudgetRows = useMemo(() => {
+    if (effectiveBudgetMonthFilter === "all") return budgetSummary.rows;
+    return budgetSummary.rows.filter((r) => r.month === effectiveBudgetMonthFilter);
+  }, [budgetSummary.rows, effectiveBudgetMonthFilter]);
+
+  // Unified transaction history
+  const unifiedTransactions = useMemo(
+    () =>
+      [
+        ...incomes.map((i) => ({
+          id: i.id,
+          type: "income" as const,
+          date: i.date,
+          label: i.source,
+          notes: i.notes,
+          amount: i.amount,
+        })),
+        ...expenses.map((e) => ({
+          id: e.id,
+          type: "expense" as const,
+          date: e.date,
+          label: e.category,
+          notes: e.notes,
+          amount: e.amount,
+        })),
+      ].sort((a, b) => compareDatesDesc(a.date, b.date)),
+    [incomes, expenses]
+  );
+
+  const getExportData = (): ReportExportPayload => ({
+    userName: profile?.fullName || profile?.username || user?.displayName || "Budgetly User",
+    userEmail: user?.email || "",
+    periodLabel: activePeriod.label,
+    startDate: activePeriod.start,
+    endDateInclusive: new Date(activePeriod.endExclusive.getTime() - 1),
+    summary,
+    incomeBreakdown: incomeBreakdown.bySource,
+    expenseBreakdown: expenseBreakdown.byCategory,
+    budgetRows: budgetSummary.rows,
+    expenses,
+    incomes,
+  });
 
   const handleDownloadPDF = () => {
     try {
       exportPDF(getExportData());
-      toast.success("PDF report generated successfully!");
+      toast.success("PDF statement downloaded successfully!");
     } catch (err) {
       console.error(err);
-      toast.error("Failed to generate PDF report");
+      toast.error("Failed to generate PDF statement");
+    }
+  };
+
+  const handleDownloadCSV = () => {
+    try {
+      exportCSV(getExportData());
+      toast.success("CSV report downloaded successfully!");
+    } catch (err) {
+      console.error(err);
+      toast.error("Failed to generate CSV report");
     }
   };
 
@@ -123,27 +335,14 @@ export default function ReportsPage() {
     window.print();
   };
 
-  const setShortcutRange = (type: "this-month" | "last-month" | "last-3-months") => {
-    const today = new Date();
-    if (type === "this-month") {
-      setDateRange({ from: startOfMonth(today), to: endOfMonth(today) });
-    } else if (type === "last-month") {
-      const lm = subMonths(today, 1);
-      setDateRange({ from: startOfMonth(lm), to: endOfMonth(lm) });
-    } else if (type === "last-3-months") {
-      const start = subMonths(today, 2);
-      setDateRange({ from: startOfMonth(start), to: endOfMonth(today) });
-    }
-  };
-
   return (
     <>
       {/* Page Header */}
       <PageHeader
         title="Reports"
-        description="Generate statements, export ledgers, and download financial declarations."
+        description="Centralized historical financial statements, budget audits, and downloadable PDF & CSV reports."
         action={
-          <div className="flex flex-wrap gap-2 w-full sm:w-auto">
+          <div className="flex flex-wrap gap-2 w-full sm:w-auto print:hidden">
             <Button
               variant="outline"
               onClick={handlePrint}
@@ -156,7 +355,14 @@ export default function ReportsPage() {
               onClick={handleDownloadExcel}
               className="flex-1 sm:flex-initial rounded-xl border-input bg-card hover:bg-accent text-xs"
             >
-              <Download className="mr-2 h-4 w-4" /> Excel
+              <FileSpreadsheet className="mr-2 h-4 w-4" /> Excel
+            </Button>
+            <Button
+              variant="outline"
+              onClick={handleDownloadCSV}
+              className="flex-1 sm:flex-initial rounded-xl border-input bg-card hover:bg-accent text-xs"
+            >
+              <Download className="mr-2 h-4 w-4" /> CSV
             </Button>
             <Button
               onClick={handleDownloadPDF}
@@ -169,108 +375,439 @@ export default function ReportsPage() {
       />
 
       <div className="space-y-6 select-none print:bg-white print:text-black print:p-0">
-        {/* Date Selector Row */}
-        <div className="flex flex-col sm:flex-row justify-between items-center gap-4 bg-card/40 p-4 rounded-2xl border border-border print:hidden">
-          {/* Shortcuts */}
-          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-            <Button variant="ghost" size="xs" onClick={() => setShortcutRange("this-month")}>
-              This Month
-            </Button>
-            <Button variant="ghost" size="xs" onClick={() => setShortcutRange("last-month")}>
-              Last Month
-            </Button>
-            <Button variant="ghost" size="xs" onClick={() => setShortcutRange("last-3-months")}>
-              Last 3 Months
-            </Button>
+        {/* Date Filter Bar */}
+        <div className="space-y-4 bg-card/40 p-4 rounded-2xl border border-border print:hidden">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              {(
+                [
+                  { id: "this-month", label: "This Month" },
+                  { id: "last-month", label: "Last Month" },
+                  { id: "last-3-months", label: "Last 3 Months" },
+                  { id: "last-4-months", label: "Last 4 Months" },
+                  { id: "custom", label: "Custom Date Range" },
+                ] as const
+              ).map((item) => (
+                <Button
+                  key={item.id}
+                  variant={preset === item.id ? "default" : "outline"}
+                  size="xs"
+                  onClick={() => setPreset(item.id)}
+                  className="rounded-xl text-xs font-semibold h-8 px-3"
+                >
+                  {item.label}
+                </Button>
+              ))}
+            </div>
+
+            <Badge
+              variant="outline"
+              className="rounded-xl px-3 py-1.5 text-xs font-semibold border-primary/25 bg-primary/10 text-primary flex items-center gap-1.5"
+            >
+              <CalendarIcon className="h-3.5 w-3.5" />
+              {activePeriod.label} (IST)
+            </Badge>
           </div>
 
-          {/* Date Picker trigger */}
-          <Popover>
-            <PopoverTrigger render={
-              <Button variant="outline" className="w-full sm:w-[260px] justify-start text-left font-normal bg-card border-input rounded-xl text-xs">
-                <CalendarIcon className="mr-2 h-4 w-4" />
-                {dateRange.from && dateRange.to
-                  ? `${format(dateRange.from, "LLL dd, yyyy")} - ${format(dateRange.to, "LLL dd, yyyy")}`
-                  : "Select Period"}
+          {preset === "custom" && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-border/60 items-end">
+              <div className="space-y-1.5">
+                <Label htmlFor="reportStartDate" className="text-xs">
+                  Start Date
+                </Label>
+                <Input
+                  id="reportStartDate"
+                  type="date"
+                  value={customStartInput}
+                  onChange={(e) => setCustomStartInput(e.target.value)}
+                  className="bg-background/60 border-input rounded-xl text-xs h-9"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="reportEndDate" className="text-xs">
+                  End Date
+                </Label>
+                <Input
+                  id="reportEndDate"
+                  type="date"
+                  value={customEndInput}
+                  onChange={(e) => setCustomEndInput(e.target.value)}
+                  className="bg-background/60 border-input rounded-xl text-xs h-9"
+                />
+              </div>
+              <Button
+                onClick={handleApplyCustomRange}
+                className="rounded-xl bg-primary text-white hover:bg-primary/95 text-xs h-9 font-semibold"
+              >
+                <Filter className="mr-2 h-3.5 w-3.5" />
+                Apply Filter
               </Button>
-            } />
-            <PopoverContent className="w-auto p-0 border-border" align="end">
-              <Calendar
-                mode="range"
-                selected={{ from: dateRange.from, to: dateRange.to }}
-                onSelect={(range) => {
-                  if (range?.from && range?.to) {
-                    setDateRange({ from: range.from, to: range.to });
-                  }
-                }}
-                className="bg-card text-foreground"
-              />
-            </PopoverContent>
-          </Popover>
+            </div>
+          )}
         </div>
 
-        {/* Report Preview Document */}
+        {/* Report Statement Container */}
         <Card className="glass-card border-border shadow-md overflow-hidden print:border-none print:shadow-none print:bg-transparent">
-          {/* Branded printing top banner */}
           <div className="hidden print:block bg-primary p-4 text-white">
             <h1 className="text-xl font-bold">BUDGETLY — REPORT STATEMENT</h1>
-            <p className="text-xs">Generated on: {format(new Date(), "yyyy-MM-dd HH:mm")}</p>
+            <p className="text-xs">
+              Period: {activePeriod.label} • Generated on:{" "}
+              {formatSafeDate(new Date(), "yyyy-MM-dd HH:mm")} IST
+            </p>
           </div>
 
           <CardHeader className="border-b border-border/60 pb-5">
-            <CardTitle className="text-base sm:text-lg">Report Statement Preview</CardTitle>
+            <CardTitle className="text-base sm:text-lg">
+              Financial Statement — {activePeriod.label}
+            </CardTitle>
             <CardDescription className="text-xs">
-              Showing entries from {format(dateRange.from, "MMMM dd, yyyy")} to {format(dateRange.to, "MMMM dd, yyyy")}.
+              Showing IST entries from {formatSafeDate(activePeriod.start, "MMMM dd, yyyy")} to{" "}
+              {formatSafeDate(
+                new Date(activePeriod.endExclusive.getTime() - 1),
+                "MMMM dd, yyyy"
+              )}
+              .
             </CardDescription>
           </CardHeader>
 
-          <CardContent className="space-y-6 pt-5">
-            {/* Metric Sum cards preview */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div className="flex items-center gap-3 p-4 rounded-2xl border border-border bg-card/20 print:border-zinc-200">
-                <div className="h-8 w-8 rounded-xl bg-emerald-500/10 text-emerald-500 flex items-center justify-center shrink-0">
-                  <TrendingUp className="h-4 w-4" />
+          <CardContent className="space-y-8 pt-6">
+            {/* KPI Summary Cards */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+              <div className="p-3.5 rounded-2xl border border-border bg-card/20">
+                <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground uppercase font-semibold">
+                  <TrendingUp className="h-3.5 w-3.5 text-emerald-500" />
+                  Total Income
                 </div>
-                <div>
-                  <span className="text-[10px] text-muted-foreground uppercase font-semibold">Total In</span>
-                  <p className="text-base font-bold text-emerald-500 mt-0.5">{formatCurrency(totalIncome)}</p>
-                </div>
+                <p className="text-sm sm:text-base font-bold text-emerald-500 mt-1">
+                  {formatCurrency(summary.totalIncome)}
+                </p>
               </div>
 
-              <div className="flex items-center gap-3 p-4 rounded-2xl border border-border bg-card/20 print:border-zinc-200">
-                <div className="h-8 w-8 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
-                  <TrendingDown className="h-4 w-4" />
+              <div className="p-3.5 rounded-2xl border border-border bg-card/20">
+                <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground uppercase font-semibold">
+                  <TrendingDown className="h-3.5 w-3.5 text-primary" />
+                  Total Expenses
                 </div>
-                <div>
-                  <span className="text-[10px] text-muted-foreground uppercase font-semibold">Total Out</span>
-                  <p className="text-base font-bold text-primary mt-0.5">{formatCurrency(totalExpense)}</p>
-                </div>
+                <p className="text-sm sm:text-base font-bold text-primary mt-1">
+                  {formatCurrency(summary.totalExpenses)}
+                </p>
               </div>
 
-              <div className="flex items-center gap-3 p-4 rounded-2xl border border-border bg-card/20 print:border-zinc-200">
-                <div className="h-8 w-8 rounded-xl bg-violet-500/10 text-violet-500 flex items-center justify-center shrink-0">
-                  <PiggyBank className="h-4 w-4" />
+              <div className="p-3.5 rounded-2xl border border-border bg-card/20">
+                <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground uppercase font-semibold">
+                  <PiggyBank className="h-3.5 w-3.5 text-violet-500" />
+                  Net Savings
                 </div>
-                <div>
-                  <span className="text-[10px] text-muted-foreground uppercase font-semibold">Savings</span>
-                  <p className="text-base font-bold text-violet-500 mt-0.5">{formatCurrency(totalSavings)}</p>
+                <p
+                  className={`text-sm sm:text-base font-bold mt-1 ${
+                    summary.netSavings >= 0 ? "text-violet-500" : "text-destructive"
+                  }`}
+                >
+                  {formatCurrency(summary.netSavings)}
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-2xl border border-border bg-card/20">
+                <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground uppercase font-semibold">
+                  <Percent className="h-3.5 w-3.5 text-cyan-500" />
+                  Savings Rate
                 </div>
+                <p className="text-sm sm:text-base font-bold text-cyan-500 mt-1">
+                  {summary.savingsRate}%
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-2xl border border-border bg-card/20">
+                <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground uppercase font-semibold">
+                  <Wallet className="h-3.5 w-3.5 text-sky-500" />
+                  Budget Allocated
+                </div>
+                <p className="text-sm sm:text-base font-bold text-sky-500 mt-1">
+                  {formatCurrency(summary.budgetAllocated)}
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-2xl border border-border bg-card/20">
+                <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground uppercase font-semibold">
+                  <Target className="h-3.5 w-3.5 text-amber-500" />
+                  Budget Utilized
+                </div>
+                <p className="text-sm sm:text-base font-bold text-amber-500 mt-1">
+                  {formatCurrency(summary.budgetUtilized)} ({summary.budgetUtilizationPercent}%)
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-2xl border border-border bg-card/20">
+                <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground uppercase font-semibold">
+                  <Wallet className="h-3.5 w-3.5 text-emerald-500" />
+                  Remaining Budget
+                </div>
+                <p className="text-sm sm:text-base font-bold text-emerald-500 mt-1">
+                  {formatCurrency(summary.remainingBudget)}
+                </p>
               </div>
             </div>
 
-            {/* List Table of recent transactions in date range */}
+            {/* Charts Row: Monthly Income vs Expenses + Monthly Budget Comparison */}
+            {mounted && (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 print:hidden">
+                <Card className="border-border bg-card/20">
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-sm">Monthly Income vs Expenses</CardTitle>
+                    <CardDescription className="text-xs">
+                      Cashflow comparison across {activePeriod.monthKeys.length} month(s).
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent className="h-[260px]">
+                    <ResponsiveContainer width="100%" height={260}>
+                      <BarChart
+                        data={monthlyComparison}
+                        margin={{ top: 10, right: 10, left: -10, bottom: 0 }}
+                      >
+                        <CartesianGrid strokeDasharray="3 3" className="stroke-border/40" />
+                        <XAxis dataKey="month" tick={{ fontSize: 10 }} />
+                        <YAxis tick={{ fontSize: 10 }} />
+                        <Tooltip formatter={(value: any) => formatCurrency(Number(value || 0))} />
+                        <Legend wrapperStyle={{ fontSize: 10 }} />
+                        <Bar dataKey="Income" fill="#10b981" radius={[4, 4, 0, 0]} />
+                        <Bar dataKey="Expenses" fill="#ff5b8a" radius={[4, 4, 0, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </CardContent>
+                </Card>
+
+                <Card className="border-border bg-card/20">
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-sm">Expense Category Distribution</CardTitle>
+                    <CardDescription className="text-xs">
+                      Share of spending by category during this period.
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent className="h-[260px]">
+                    {expenseBreakdown.byCategory.length === 0 ? (
+                      <div className="h-full flex items-center justify-center text-xs text-muted-foreground">
+                        No expenses in selected period
+                      </div>
+                    ) : (
+                      <ResponsiveContainer width="100%" height={260}>
+                        <PieChart>
+                          <Pie
+                            data={expenseBreakdown.byCategory}
+                            cx="50%"
+                            cy="50%"
+                            innerRadius={55}
+                            outerRadius={80}
+                            paddingAngle={3}
+                            dataKey="amount"
+                            nameKey="label"
+                          >
+                            {expenseBreakdown.byCategory.map((entry) => (
+                              <Cell key={entry.key} fill={entry.color} />
+                            ))}
+                          </Pie>
+                          <Tooltip formatter={(value: any) => formatCurrency(Number(value || 0))} />
+                          <Legend verticalAlign="bottom" height={36} wrapperStyle={{ fontSize: 10 }} />
+                        </PieChart>
+                      </ResponsiveContainer>
+                    )}
+                  </CardContent>
+                </Card>
+              </div>
+            )}
+
+            {/* Category-wise Income & Category-wise Expenses Breakdown */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div className="space-y-3 p-4 rounded-2xl border border-border bg-card/10">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                  Category-wise Income
+                </h3>
+                {incomeBreakdown.bySource.length === 0 ? (
+                  <p className="text-xs text-muted-foreground py-4">
+                    No income records in selected period.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {incomeBreakdown.bySource.map((src) => (
+                      <div key={src.key} className="space-y-1">
+                        <div className="flex justify-between text-xs">
+                          <span className="font-medium">
+                            {src.icon} {src.label} ({src.count})
+                          </span>
+                          <span className="font-bold text-emerald-500">
+                            +{formatCurrency(src.amount)} ({src.percentage}%)
+                          </span>
+                        </div>
+                        <Progress
+                          value={src.percentage}
+                          className="h-1.5 bg-muted"
+                          indicatorClassName="bg-emerald-500"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-3 p-4 rounded-2xl border border-border bg-card/10">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                  Category-wise Expenses
+                </h3>
+                {expenseBreakdown.byCategory.length === 0 ? (
+                  <p className="text-xs text-muted-foreground py-4">
+                    No expense records in selected period.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {expenseBreakdown.byCategory.map((cat) => (
+                      <div key={cat.key} className="space-y-1">
+                        <div className="flex justify-between text-xs">
+                          <span className="font-medium">
+                            {cat.icon} {cat.label} ({cat.count})
+                          </span>
+                          <span className="font-bold text-primary">
+                            {formatCurrency(cat.amount)} ({cat.percentage}%)
+                          </span>
+                        </div>
+                        <Progress value={cat.percentage} className="h-1.5 bg-muted" />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Historical Budget Reports */}
             <div className="space-y-3">
-              <h3 className="text-xs sm:text-sm font-bold uppercase tracking-wider text-muted-foreground">Transactions Log</h3>
-              {filteredExpenses.length === 0 && filteredIncomes.length === 0 ? (
-                <div className="text-center py-12 text-xs text-muted-foreground border border-dashed rounded-2xl">
-                  No records found in selected range.
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs sm:text-sm font-bold uppercase tracking-wider text-muted-foreground">
+                    Historical Budget Performance
+                  </h3>
+                  <p className="text-[11px] text-muted-foreground">
+                    Each month uses only the budget limits and expenses recorded in that calendar month.
+                  </p>
+                </div>
+                {activePeriod.monthKeys.length > 1 && (
+                  <Select value={effectiveBudgetMonthFilter} onValueChange={(v) => setBudgetMonthFilter(v || "all")}>
+                    <SelectTrigger className="w-[180px] bg-card border-input rounded-xl text-xs h-8">
+                      <SelectValue placeholder="All Months" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All Months in Period</SelectItem>
+                      {activePeriod.monthKeys.map((mk) => (
+                        <SelectItem key={mk} value={mk}>
+                          {formatMonthKeyLabel(mk)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              </div>
+
+              {visibleBudgetRows.length === 0 ? (
+                <div className="text-center py-8 text-xs text-muted-foreground border border-dashed rounded-2xl">
+                  No historical budgets allocated for the selected month(s).
                 </div>
               ) : (
-                <div className="border border-border/80 rounded-2xl overflow-hidden bg-card/10 print:border-zinc-300">
+                <div className="border border-border/80 rounded-2xl overflow-x-auto bg-card/10">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-muted/60 text-muted-foreground font-semibold border-b border-border/80">
+                        <th className="p-3">Month</th>
+                        <th className="p-3">Category</th>
+                        <th className="p-3 text-right">Allocated</th>
+                        <th className="p-3 text-right">Actual Spent</th>
+                        <th className="p-3 text-right">Remaining</th>
+                        <th className="p-3 text-right">Utilization</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border/60">
+                      {visibleBudgetRows.map((row) => (
+                        <tr key={row.id} className="hover:bg-accent/30">
+                          <td className="p-3 text-muted-foreground font-medium">{row.monthLabel}</td>
+                          <td className="p-3 font-semibold capitalize">
+                            {row.categoryIcon} {row.categoryLabel}
+                          </td>
+                          <td className="p-3 text-right font-semibold">
+                            {formatCurrency(row.allocated)}
+                          </td>
+                          <td className="p-3 text-right font-bold text-primary">
+                            {formatCurrency(row.spent)}
+                          </td>
+                          <td className="p-3 text-right font-semibold text-emerald-500">
+                            {formatCurrency(row.remaining)}
+                          </td>
+                          <td className="p-3 text-right">
+                            <Badge
+                              variant="outline"
+                              className={`text-[10px] ${
+                                row.isExceeded
+                                  ? "border-red-500/30 text-red-500 bg-red-500/10"
+                                  : "border-emerald-500/30 text-emerald-500 bg-emerald-500/10"
+                              }`}
+                            >
+                              {row.utilizationPercent}%
+                            </Badge>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {/* Monthly Budget Comparison BarChart for Multi-Month Periods */}
+            {mounted && activePeriod.monthKeys.length > 1 && (
+              <Card className="border-border bg-card/20 print:hidden">
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm">Monthly Budget Allocated vs Utilized</CardTitle>
+                  <CardDescription className="text-xs">
+                    Month-over-month budget discipline across {activePeriod.label}.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="h-[240px]">
+                  <ResponsiveContainer width="100%" height={240}>
+                    <BarChart
+                      data={monthlyComparison}
+                      margin={{ top: 10, right: 10, left: -10, bottom: 0 }}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" className="stroke-border/40" />
+                      <XAxis dataKey="month" tick={{ fontSize: 10 }} />
+                      <YAxis tick={{ fontSize: 10 }} />
+                      <Tooltip formatter={(value: any) => formatCurrency(Number(value || 0))} />
+                      <Legend wrapperStyle={{ fontSize: 10 }} />
+                      <Bar dataKey="BudgetAllocated" name="Allocated" fill="#06b6d4" radius={[4, 4, 0, 0]} />
+                      <Bar dataKey="BudgetUtilized" name="Utilized" fill="#f59e0b" radius={[4, 4, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </CardContent>
+              </Card>
+            )}
+
+            {/* Detailed Transaction History */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs sm:text-sm font-bold uppercase tracking-wider text-muted-foreground">
+                  Transaction History ({unifiedTransactions.length})
+                </h3>
+                {loading && (
+                  <span className="text-[11px] text-muted-foreground animate-pulse">
+                    Loading period records...
+                  </span>
+                )}
+              </div>
+
+              {unifiedTransactions.length === 0 ? (
+                <div className="text-center py-12 text-xs text-muted-foreground border border-dashed rounded-2xl">
+                  No transactions found in {activePeriod.label}.
+                </div>
+              ) : (
+                <div className="border border-border/80 rounded-2xl overflow-x-auto bg-card/10 print:border-zinc-300">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-muted/60 text-muted-foreground font-semibold border-b border-border/80 print:bg-zinc-100 print:text-zinc-600">
-                        <th className="p-3">Date</th>
+                        <th className="p-3">Date (IST)</th>
                         <th className="p-3">Flow</th>
                         <th className="p-3">Category / Source</th>
                         <th className="p-3">Notes</th>
@@ -278,24 +815,37 @@ export default function ReportsPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border/60">
-                      {/* Render incomes */}
-                      {filteredIncomes.map((inc) => (
-                        <tr key={inc.id} className="hover:bg-accent/30 print:hover:bg-transparent">
-                          <td className="p-3 text-muted-foreground">{formatSafeDate(inc.date, "yyyy-MM-dd")}</td>
-                          <td className="p-3"><Badge className="bg-emerald-500/15 text-emerald-500 border-none hover:bg-emerald-500/20 text-[9px] px-1 py-0 select-none">Inflow</Badge></td>
-                          <td className="p-3 font-semibold capitalize">{inc.source}</td>
-                          <td className="p-3 text-muted-foreground max-w-[140px] truncate">{inc.notes || "-"}</td>
-                          <td className="p-3 text-right font-bold text-emerald-500">+{formatCurrency(inc.amount)}</td>
-                        </tr>
-                      ))}
-                      {/* Render expenses */}
-                      {filteredExpenses.map((exp) => (
-                        <tr key={exp.id} className="hover:bg-accent/30 print:hover:bg-transparent">
-                          <td className="p-3 text-muted-foreground">{formatSafeDate(exp.date, "yyyy-MM-dd")}</td>
-                          <td className="p-3"><Badge className="bg-primary/10 text-primary border-none hover:bg-primary/15 text-[9px] px-1 py-0 select-none">Outflow</Badge></td>
-                          <td className="p-3 font-semibold capitalize">{exp.category}</td>
-                          <td className="p-3 text-muted-foreground max-w-[140px] truncate">{exp.notes || "-"}</td>
-                          <td className="p-3 text-right font-bold text-primary">-{formatCurrency(exp.amount)}</td>
+                      {unifiedTransactions.map((tx) => (
+                        <tr
+                          key={`${tx.type}-${tx.id}`}
+                          className="hover:bg-accent/30 print:hover:bg-transparent"
+                        >
+                          <td className="p-3 text-muted-foreground">
+                            {formatSafeDate(tx.date, "yyyy-MM-dd HH:mm")}
+                          </td>
+                          <td className="p-3">
+                            {tx.type === "income" ? (
+                              <Badge className="bg-emerald-500/15 text-emerald-500 border-none text-[9px] px-1.5 py-0 select-none">
+                                Inflow
+                              </Badge>
+                            ) : (
+                              <Badge className="bg-primary/10 text-primary border-none text-[9px] px-1.5 py-0 select-none">
+                                Outflow
+                              </Badge>
+                            )}
+                          </td>
+                          <td className="p-3 font-semibold capitalize">{tx.label}</td>
+                          <td className="p-3 text-muted-foreground max-w-[180px] truncate">
+                            {tx.notes || "-"}
+                          </td>
+                          <td
+                            className={`p-3 text-right font-bold ${
+                              tx.type === "income" ? "text-emerald-500" : "text-primary"
+                            }`}
+                          >
+                            {tx.type === "income" ? "+" : "-"}
+                            {formatCurrency(tx.amount)}
+                          </td>
                         </tr>
                       ))}
                     </tbody>

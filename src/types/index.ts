@@ -66,11 +66,15 @@ export type BudgetStatus = "safe" | "warning" | "critical" | "exceeded";
 
 export interface Budget {
   id: string;
+  userId?: string;
   category: ExpenseCategory;
   limit: number;
   spent: number;
   month: string; // YYYY-MM format
+  year?: number;
+  monthNumber?: number;
   createdAt: Timestamp;
+  updatedAt?: Timestamp;
 }
 
 // ─── Debt ────────────────────────────────────────────────
