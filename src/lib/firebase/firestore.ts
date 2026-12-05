@@ -15,10 +15,13 @@ import {
   Timestamp,
   getAggregateFromServer,
   sum,
+  runTransaction,
+  writeBatch,
   QueryConstraint,
   DocumentData,
   Unsubscribe,
 } from "firebase/firestore";
+import { roundAmount } from "@/lib/money";
 import { db } from "./config";
 import { syncQueue } from "./sync-queue";
 import { useNetworkStore } from "@/stores/network-store";
@@ -450,5 +453,133 @@ export async function getCollectionAmountSum(
   }
 }
 
+// ─── Atomic Wallet Balance Adjustment ────────────────────
+export async function adjustWalletBalance(
+  uid: string,
+  walletId: string | undefined,
+  delta: number
+): Promise<void> {
+  if (!walletId || !Number.isFinite(delta) || delta === 0) return;
+  const store = useNetworkStore.getState();
+  if (!store.isOnline) {
+    const existing = (await getDocuments(uid, "wallets")) as any[];
+    const target = existing.find((w) => w.id === walletId);
+    if (target) {
+      await updateDocument(uid, "wallets", walletId, {
+        currentBalance: roundAmount((Number(target.currentBalance) || 0) + delta),
+      });
+    }
+    return;
+  }
+
+  try {
+    const walletRef = doc(db, "users", uid, "wallets", walletId);
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(walletRef);
+      if (!snap.exists()) return;
+      const current = Number(snap.data().currentBalance || 0);
+      tx.update(walletRef, {
+        currentBalance: roundAmount(current + delta),
+        updatedAt: Timestamp.now(),
+      });
+    });
+  } catch (err) {
+    console.warn("Wallet balance adjustment failed:", err);
+  }
+}
+
+// ─── Atomic Wallet-to-Wallet Transfer ────────────────────
+export async function executeWalletTransfer(
+  uid: string,
+  params: {
+    fromWalletId: string;
+    fromWalletName: string;
+    toWalletId: string;
+    toWalletName: string;
+    amount: number;
+    currency: string;
+    date: Date;
+    notes?: string;
+  }
+): Promise<string> {
+  if (params.fromWalletId === params.toWalletId) {
+    throw new Error("Source and destination wallets must be different.");
+  }
+  if (!Number.isFinite(params.amount) || params.amount <= 0) {
+    throw new Error("Transfer amount must be positive.");
+  }
+
+  const linkedTransferId = `tr_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const transferRef = doc(collection(db, "users", uid, "transfers"));
+  const fromRef = doc(db, "users", uid, "wallets", params.fromWalletId);
+  const toRef = doc(db, "users", uid, "wallets", params.toWalletId);
+
+  await runTransaction(db, async (tx) => {
+    const fromSnap = await tx.get(fromRef);
+    const toSnap = await tx.get(toRef);
+    if (!fromSnap.exists() || !toSnap.exists()) {
+      throw new Error("One or both wallets could not be found.");
+    }
+
+    const fromBal = Number(fromSnap.data().currentBalance || 0);
+    const toBal = Number(toSnap.data().currentBalance || 0);
+
+    tx.update(fromRef, {
+      currentBalance: roundAmount(fromBal - params.amount),
+      updatedAt: Timestamp.now(),
+    });
+    tx.update(toRef, {
+      currentBalance: roundAmount(toBal + params.amount),
+      updatedAt: Timestamp.now(),
+    });
+    tx.set(transferRef, {
+      userId: uid,
+      fromWalletId: params.fromWalletId,
+      fromWalletName: params.fromWalletName,
+      toWalletId: params.toWalletId,
+      toWalletName: params.toWalletName,
+      amount: roundAmount(params.amount),
+      currency: params.currency || "INR",
+      date: Timestamp.fromDate(params.date),
+      notes: params.notes || "",
+      linkedTransferId,
+      createdAt: Timestamp.now(),
+    });
+  });
+
+  return transferRef.id;
+}
+
+// ─── Deduplicated Notification Creation ──────────────────
+export async function recordNotificationIfNew(
+  uid: string,
+  dedupeKey: string,
+  payload: {
+    type: string;
+    priority?: "low" | "medium" | "high";
+    title: string;
+    message: string;
+    actionUrl?: string;
+  }
+): Promise<boolean> {
+  const safeId = dedupeKey.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 120);
+  const existing = await getDocument(uid, "notifications", safeId);
+  if (existing) return false;
+
+  await setDocument(
+    uid,
+    "notifications",
+    safeId,
+    {
+      ...payload,
+      dedupeKey,
+      read: false,
+      createdAt: Timestamp.now(),
+    },
+    false
+  );
+  return true;
+}
+
 // ─── Re-export query helpers ─────────────────────────────
-export { where, orderBy, limit, Timestamp, query };
+export { where, orderBy, limit, Timestamp, query, writeBatch };

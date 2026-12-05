@@ -4,7 +4,8 @@ import { useEffect, useState, Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useAuthStore } from "@/stores/auth-store";
-import { onSnapshotListener, deleteDocument, where, orderBy } from "@/lib/firebase/firestore";
+import { onSnapshotListener, deleteDocument, adjustWalletBalance, where, orderBy } from "@/lib/firebase/firestore";
+import { deleteUserAttachment } from "@/lib/firebase/storage";
 import { formatCurrency } from "@/lib/utils";
 import {
   formatSafeDate,
@@ -51,6 +52,9 @@ import {
   CalendarDays,
   History,
   TrendingUp,
+  Paperclip,
+  Repeat,
+  Wallet as WalletIcon,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
@@ -70,6 +74,7 @@ function IncomeContent() {
   // Dialog States
   const [formOpen, setFormOpen] = useState(action === "add");
   const [selectedIncome, setSelectedIncome] = useState<Income | null>(null);
+  const [visibleCount, setVisibleCount] = useState(20);
 
   // Search & Filter States
   const [search, setSearch] = useState("");
@@ -106,12 +111,18 @@ function IncomeContent() {
     return () => unsubscribe();
   }, [user, currentMonth]);
 
-  const handleDelete = async (id: string) => {
+  const handleDelete = async (income: Income) => {
     if (!user) return;
 
     if (confirm("Are you sure you want to delete this income?")) {
       try {
-        await deleteDocument(user.uid, "income", id);
+        await deleteDocument(user.uid, "income", income.id);
+        if (income.walletId) {
+          await adjustWalletBalance(user.uid, income.walletId, -(Number(income.amount) || 0));
+        }
+        if (income.attachment?.path) {
+          await deleteUserAttachment(income.attachment.path);
+        }
         toast.success("Income deleted successfully");
       } catch (err) {
         console.error(err);
@@ -352,7 +363,7 @@ function IncomeContent() {
               <CardContent className="p-0">
                 <div className="divide-y divide-border/60">
                   <AnimatePresence initial={false}>
-                    {filteredIncomes.map((income) => (
+                    {filteredIncomes.slice(0, visibleCount).map((income) => (
                       <motion.div
                         key={income.id}
                         initial={{ opacity: 0 }}
@@ -362,13 +373,37 @@ function IncomeContent() {
                         className="flex items-center justify-between p-4 hover:bg-accent/40 transition-colors"
                       >
                         <div className="flex items-center gap-3 min-w-0">
-                          <div className="h-9 w-9 rounded-xl bg-background border border-border flex items-center justify-center text-base shadow-sm">
+                          <div className="h-9 w-9 rounded-xl bg-background border border-border flex items-center justify-center text-base shadow-sm shrink-0">
                             {getSourceIcon(income.source)}
                           </div>
                           <div className="min-w-0">
-                            <p className="text-sm font-semibold capitalize text-foreground truncate">
-                              {getSourceLabel(income.source)}
-                            </p>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <p className="text-sm font-semibold capitalize text-foreground truncate">
+                                {getSourceLabel(income.source)}
+                              </p>
+                              {income.walletName && (
+                                <Badge variant="outline" className="text-[9px] px-1.5 py-0 gap-1">
+                                  <WalletIcon className="h-2.5 w-2.5" />
+                                  {income.walletName}
+                                </Badge>
+                              )}
+                              {income.isRecurring && (
+                                <Badge variant="secondary" className="text-[9px] px-1.5 py-0 gap-1 bg-emerald-500/10 text-emerald-500 border-none">
+                                  <Repeat className="h-2.5 w-2.5" />
+                                  {income.recurrenceFrequency || "Recurring"}
+                                </Badge>
+                              )}
+                              {income.attachment?.url && (
+                                <a
+                                  href={income.attachment.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-0.5 text-[9px] px-1.5 py-0.5 rounded bg-secondary text-foreground hover:text-primary"
+                                >
+                                  <Paperclip className="h-2.5 w-2.5" /> Doc
+                                </a>
+                              )}
+                            </div>
                             <p className="text-[11px] text-muted-foreground truncate leading-relaxed">
                               {income.notes || formatSafeDate(income.date, "MMMM dd, yyyy")}
                             </p>
@@ -380,6 +415,11 @@ function IncomeContent() {
                             <span className="text-sm font-bold tracking-tight text-emerald-500">
                               +{formatCurrency(income.amount)}
                             </span>
+                            {income.currency && income.currency !== "INR" && income.originalAmount && (
+                              <span className="text-[9px] text-muted-foreground">
+                                ({income.currency} {income.originalAmount})
+                              </span>
+                            )}
                             <span className="text-[10px] text-muted-foreground">
                               {formatSafeDate(income.date, "MMM dd, hh:mm a")}
                             </span>
@@ -399,7 +439,7 @@ function IncomeContent() {
                                 <Edit2 className="h-3.5 w-3.5" /> Edit
                               </DropdownMenuItem>
                               <DropdownMenuItem
-                                onClick={() => handleDelete(income.id)}
+                                onClick={() => handleDelete(income)}
                                 className="flex items-center gap-2 text-destructive cursor-pointer hover:bg-destructive/10 text-sm"
                               >
                                 <Trash2 className="h-3.5 w-3.5" /> Delete
@@ -411,6 +451,18 @@ function IncomeContent() {
                     ))}
                   </AnimatePresence>
                 </div>
+                {filteredIncomes.length > visibleCount && (
+                  <div className="p-3 border-t border-border/60 flex justify-center">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setVisibleCount((c) => c + 20)}
+                      className="text-xs text-primary"
+                    >
+                      Load more ({filteredIncomes.length - visibleCount} remaining)
+                    </Button>
+                  </div>
+                )}
               </CardContent>
             </Card>
           )}
@@ -426,9 +478,15 @@ function IncomeContent() {
           selectedIncome
             ? {
                 amount: selectedIncome.amount,
+                originalAmount: selectedIncome.originalAmount,
+                currency: selectedIncome.currency,
                 source: selectedIncome.source,
                 date: toSafeDate(selectedIncome.date),
                 notes: selectedIncome.notes,
+                walletId: selectedIncome.walletId,
+                isRecurring: selectedIncome.isRecurring,
+                recurrenceFrequency: selectedIncome.recurrenceFrequency,
+                attachment: selectedIncome.attachment,
               }
             : undefined
         }

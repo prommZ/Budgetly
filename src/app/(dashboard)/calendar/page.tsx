@@ -1,23 +1,24 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useAuthStore } from "@/stores/auth-store";
 import { onSnapshotListener, Timestamp } from "@/lib/firebase/firestore";
 import { formatCurrency, cn } from "@/lib/utils";
-import { toSafeDate } from "@/lib/date-utils";
-import { Expense, Income, Debt } from "@/types";
+import { formatSafeDate, getISTDateParts, toSafeDate } from "@/lib/date-utils";
+import {
+  BillReminder,
+  Debt,
+  Expense,
+  GoalContribution,
+  Income,
+  SavingsGoal,
+  Subscription,
+} from "@/types";
 import { PageHeader } from "@/components/shared/page-header";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import {
   Dialog,
   DialogContent,
@@ -37,26 +38,99 @@ import {
   format,
   startOfMonth,
   endOfMonth,
+  startOfWeek,
+  endOfWeek,
   eachDayOfInterval,
-  isSameDay,
-  isToday,
   addMonths,
   subMonths,
-  getDay,
-  addDays,
   addWeeks,
+  subWeeks,
+  addDays,
+  subDays,
+  getDay,
   addYears,
   differenceInDays,
 } from "date-fns";
 import { motion } from "framer-motion";
 
+type CalendarEventType =
+  | "income"
+  | "expense"
+  | "bill"
+  | "emi"
+  | "subscription"
+  | "goal_contribution"
+  | "goal_target"
+  | "debt_due"
+  | "debt_emi";
+
 interface CalendarEvent {
   id: string;
-  type: "income" | "expense" | "debt_due" | "debt_emi";
+  type: CalendarEventType;
   amount: number;
-  categoryOrSource: string;
-  date: Timestamp;
+  title: string;
+  dayKey: string; // YYYY-MM-DD in IST
   notes?: string;
+}
+
+const EVENT_META: Record<
+  CalendarEventType,
+  { label: string; dotColor: string; badgeClass: string }
+> = {
+  income: {
+    label: "Income",
+    dotColor: "bg-emerald-500",
+    badgeClass: "bg-emerald-500/15 text-emerald-500 border-emerald-500/30",
+  },
+  expense: {
+    label: "Expense",
+    dotColor: "bg-primary",
+    badgeClass: "bg-primary/15 text-primary border-primary/30",
+  },
+  bill: {
+    label: "Bill Due",
+    dotColor: "bg-amber-500",
+    badgeClass: "bg-amber-500/15 text-amber-500 border-amber-500/30",
+  },
+  emi: {
+    label: "EMI Due",
+    dotColor: "bg-orange-500",
+    badgeClass: "bg-orange-500/15 text-orange-500 border-orange-500/30",
+  },
+  subscription: {
+    label: "Subscription",
+    dotColor: "bg-violet-500",
+    badgeClass: "bg-violet-500/15 text-violet-400 border-violet-500/30",
+  },
+  goal_contribution: {
+    label: "Savings Contribution",
+    dotColor: "bg-cyan-500",
+    badgeClass: "bg-cyan-500/15 text-cyan-400 border-cyan-500/30",
+  },
+  goal_target: {
+    label: "Goal Target",
+    dotColor: "bg-sky-500",
+    badgeClass: "bg-sky-500/15 text-sky-400 border-sky-500/30",
+  },
+  debt_due: {
+    label: "Debt Due",
+    dotColor: "bg-red-500",
+    badgeClass: "bg-red-500/15 text-red-400 border-red-500/30",
+  },
+  debt_emi: {
+    label: "Debt Payment",
+    dotColor: "bg-amber-500",
+    badgeClass: "bg-amber-500/15 text-amber-500 border-amber-500/30",
+  },
+};
+
+function toLocalDayKey(d: Date): string {
+  return format(d, "yyyy-MM-dd");
+}
+
+function toISTDayKey(val: unknown): string | null {
+  const formatted = formatSafeDate(val, "yyyy-MM-dd", "");
+  return formatted || null;
 }
 
 export default function CalendarPage() {
@@ -64,509 +138,580 @@ export default function CalendarPage() {
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [incomes, setIncomes] = useState<Income[]>([]);
   const [debts, setDebts] = useState<Debt[]>([]);
-  const [activeFilter, setActiveFilter] = useState<"all" | "no-data" | "income-only" | "expense" | "high-expense">("all");
+  const [bills, setBills] = useState<BillReminder[]>([]);
+  const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
+  const [goals, setGoals] = useState<SavingsGoal[]>([]);
+  const [goalContributions, setGoalContributions] = useState<GoalContribution[]>([]);
 
-  // Filter States
-  const [selectedCategory, setSelectedCategory] = useState<string>("all");
-  const [selectedType, setSelectedType] = useState<string>("all");
+  const [viewMode, setViewMode] = useState<"monthly" | "weekly" | "daily">("monthly");
   const [searchQuery, setSearchQuery] = useState<string>("");
+  const [enabledTypes, setEnabledTypes] = useState<Record<string, boolean>>({
+    income: true,
+    expense: true,
+    bills: true,
+    subscriptions: true,
+    goals: true,
+    debts: true,
+  });
 
-  // Get unique categories/sources
-  const uniqueCategories = Array.from(
-    new Set([
-      ...expenses.map((e) => e.category),
-      ...incomes.map((i) => i.source),
-    ])
-  ).filter(Boolean) as string[];
+  const [currentDate, setCurrentDate] = useState<Date>(() => {
+    const parts = getISTDateParts(new Date());
+    return new Date(parts.year, parts.month - 1, parts.day);
+  });
 
-  // Current viewed month date
-  const [currentDate, setCurrentDate] = useState<Date>(new Date());
-
-  // Transaction details modal state
-  const [selectedDate, setSelectedDate] = useState<Date | null>(null);
+  const [selectedDayKey, setSelectedDayKey] = useState<string | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
 
-  // Load Real-time Data
   useEffect(() => {
     if (!user) return;
-
-    const unsubExpenses = onSnapshotListener(
-      user.uid,
-      "expenses",
-      (docs) => setExpenses(docs as Expense[])
-    );
-
-    const unsubIncomes = onSnapshotListener(
-      user.uid,
-      "income",
-      (docs) => {
-        setIncomes(docs as Income[]);
-      }
-    );
-
-    const unsubDebts = onSnapshotListener(
-      user.uid,
-      "debts",
-      (docs) => setDebts(docs as Debt[])
-    );
-
-    return () => {
-      unsubExpenses();
-      unsubIncomes();
-      unsubDebts();
-    };
+    const unsubs = [
+      onSnapshotListener(user.uid, "expenses", (d) => setExpenses(d as Expense[])),
+      onSnapshotListener(user.uid, "income", (d) => setIncomes(d as Income[])),
+      onSnapshotListener(user.uid, "debts", (d) => setDebts(d as Debt[])),
+      onSnapshotListener(user.uid, "bills", (d) => setBills(d as BillReminder[])),
+      onSnapshotListener(user.uid, "subscriptions", (d) => setSubscriptions(d as Subscription[])),
+      onSnapshotListener(user.uid, "savings_goals", (d) => setGoals(d as SavingsGoal[])),
+      onSnapshotListener(user.uid, "goal_contributions", (d) =>
+        setGoalContributions(d as GoalContribution[])
+      ),
+    ];
+    return () => unsubs.forEach((u) => u());
   }, [user]);
 
-  // Calendar generation helpers
-  const monthStart = startOfMonth(currentDate);
-  const monthEnd = endOfMonth(currentDate);
-  const daysInMonth = eachDayOfInterval({ start: monthStart, end: monthEnd });
+  const todayISTKey = useMemo(() => {
+    const p = getISTDateParts(new Date());
+    return `${p.year}-${String(p.month).padStart(2, "0")}-${String(p.day).padStart(2, "0")}`;
+  }, []);
 
-  // Get index day offset for calendar start spacing (0: Sunday, 1: Monday, etc)
-  const startOffset = getDay(monthStart);
-
-  // Month navigation actions
-  const nextMonth = () => setCurrentDate(addMonths(currentDate, 1));
-  const prevMonth = () => setCurrentDate(subMonths(currentDate, 1));
-
-  // Transactions on a specific day
-  const getTransactionsForDay = (date: Date) => {
-    // 1. Filter expenses
-    const dayExpenses = expenses.filter((e) => {
-      const eDate = toSafeDate(e.date);
-      if (!eDate || !isSameDay(eDate, date)) return false;
-      if (selectedType !== "all" && selectedType !== "expense") return false;
-      if (selectedCategory !== "all" && e.category !== selectedCategory) return false;
+  // Build normalized IST calendar events map keyed by YYYY-MM-DD
+  const eventsByDay = useMemo(() => {
+    const map = new Map<string, CalendarEvent[]>();
+    const pushEvent = (ev: CalendarEvent) => {
       if (searchQuery) {
-        const query = searchQuery.toLowerCase();
-        const categoryMatch = e.category?.toLowerCase().includes(query);
-        const notesMatch = e.notes?.toLowerCase().includes(query);
-        if (!categoryMatch && !notesMatch) return false;
+        const q = searchQuery.toLowerCase();
+        if (
+          !ev.title.toLowerCase().includes(q) &&
+          !(ev.notes || "").toLowerCase().includes(q)
+        ) {
+          return;
+        }
       }
-      return true;
-    });
+      const list = map.get(ev.dayKey) || [];
+      list.push(ev);
+      map.set(ev.dayKey, list);
+    };
 
-    // 2. Filter incomes
-    const dayIncomes = incomes.filter((i) => {
-      const iDate = toSafeDate(i.date);
-      if (!iDate || !isSameDay(iDate, date)) return false;
-      if (selectedType !== "all" && selectedType !== "income") return false;
-      if (selectedCategory !== "all" && i.source !== selectedCategory) return false;
-      if (searchQuery) {
-        const query = searchQuery.toLowerCase();
-        const sourceMatch = i.source?.toLowerCase().includes(query);
-        const notesMatch = i.notes?.toLowerCase().includes(query);
-        if (!sourceMatch && !notesMatch) return false;
-      }
-      return true;
-    });
+    if (enabledTypes.expense) {
+      expenses.forEach((e) => {
+        const dayKey = toISTDayKey(e.date);
+        if (!dayKey) return;
+        pushEvent({
+          id: `exp-${e.id}`,
+          type: "expense",
+          amount: e.amount,
+          title: e.merchantName || e.category,
+          dayKey,
+          notes: e.notes,
+        });
+      });
+    }
 
-    const totalExp = dayExpenses.reduce((sum, e) => sum + e.amount, 0);
-    const totalInc = dayIncomes.reduce((sum, i) => sum + i.amount, 0);
+    if (enabledTypes.income) {
+      incomes.forEach((i) => {
+        const dayKey = toISTDayKey(i.date);
+        if (!dayKey) return;
+        pushEvent({
+          id: `inc-${i.id}`,
+          type: "income",
+          amount: i.amount,
+          title: i.source,
+          dayKey,
+          notes: i.notes,
+        });
+      });
+    }
 
-    const list: CalendarEvent[] = [
-      ...dayExpenses.map((e) => ({
-        id: e.id,
-        type: "expense" as const,
-        amount: e.amount,
-        categoryOrSource: e.category,
-        date: e.date,
-        notes: e.notes,
-      })),
-      ...dayIncomes.map((i) => ({
-        id: i.id,
-        type: "income" as const,
-        amount: i.amount,
-        categoryOrSource: i.source,
-        date: i.date,
-        notes: i.notes,
-      })),
-    ];
+    if (enabledTypes.bills) {
+      bills.forEach((b) => {
+        const dayKey = toISTDayKey(b.dueDate);
+        if (!dayKey) return;
+        pushEvent({
+          id: `bill-${b.id}`,
+          type: b.isEmi ? "emi" : "bill",
+          amount: b.amount,
+          title: `${b.isEmi ? "EMI" : "Bill"}: ${b.billName}`,
+          dayKey,
+          notes: b.notes || `Status: ${b.status}`,
+        });
+      });
+    }
 
-    // 3. Filter debts
-    if (selectedType === "all" || selectedType === "debt") {
-      // If a specific category filter is active, skip debts since they are uncategorized in this context
-      if (selectedCategory === "all") {
-        debts.forEach((d) => {
-          if (d.status !== "pending") return;
+    if (enabledTypes.subscriptions) {
+      subscriptions
+        .filter((s) => s.status === "active")
+        .forEach((s) => {
+          const dayKey = toISTDayKey(s.nextRenewalDate);
+          if (!dayKey) return;
+          pushEvent({
+            id: `sub-${s.id}`,
+            type: "subscription",
+            amount: s.amount,
+            title: `Renewal: ${s.name}`,
+            dayKey,
+            notes: `${s.billingCycle} • ${s.paymentMethod}`,
+          });
+        });
+    }
+
+    if (enabledTypes.goals) {
+      goalContributions
+        .filter((c) => !c.isReversed)
+        .forEach((c) => {
+          const dayKey = toISTDayKey(c.date);
+          if (!dayKey) return;
+          pushEvent({
+            id: `gc-${c.id}`,
+            type: "goal_contribution",
+            amount: c.amount,
+            title: `Goal ${c.type}: ${c.goalName || "Savings"}`,
+            dayKey,
+            notes: c.notes,
+          });
+        });
+
+      goals
+        .filter((g) => g.status === "active")
+        .forEach((g) => {
+          const dayKey = toISTDayKey(g.targetDate);
+          if (!dayKey) return;
+          pushEvent({
+            id: `gt-${g.id}`,
+            type: "goal_target",
+            amount: g.targetAmount,
+            title: `Goal Target: ${g.name}`,
+            dayKey,
+            notes: `Saved ${formatCurrency(g.currentSavedAmount)} of ${formatCurrency(g.targetAmount)}`,
+          });
+        });
+    }
+
+    if (enabledTypes.debts) {
+      debts
+        .filter((d) => d.status === "pending")
+        .forEach((d) => {
+          const dueKey = toISTDayKey(d.dueDate);
+          if (dueKey) {
+            pushEvent({
+              id: `due-${d.id}`,
+              type: "debt_due",
+              amount: d.amount,
+              title: `Loan Payoff Due: ${d.debtName}`,
+              dayKey: dueKey,
+              notes: `Payable to ${d.personName}`,
+            });
+          }
 
           const startDate = toSafeDate(d.date);
           const dueDate = toSafeDate(d.dueDate);
-          if (!startDate || !dueDate) return;
-          const repaymentsList = d.repayments || [];
-
-          // Calculate next payment date
-          let nextPaymentDate = startDate;
-          if (repaymentsList.length > 0) {
-            const lastRepayDate = toSafeDate(repaymentsList[repaymentsList.length - 1].date);
-            if (lastRepayDate) nextPaymentDate = lastRepayDate;
-          }
-          if (d.repaymentFrequency === "daily") nextPaymentDate = addDays(nextPaymentDate, 1);
-          else if (d.repaymentFrequency === "weekly") nextPaymentDate = addWeeks(nextPaymentDate, 1);
-          else if (d.repaymentFrequency === "monthly") nextPaymentDate = addMonths(nextPaymentDate, 1);
-          else if (d.repaymentFrequency === "quarterly") nextPaymentDate = addMonths(nextPaymentDate, 3);
-          else if (d.repaymentFrequency === "yearly") nextPaymentDate = addYears(nextPaymentDate, 1);
-
-          if (isSameDay(dueDate, date)) {
-            const matchesSearch = !searchQuery ||
-              d.debtName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-              d.personName.toLowerCase().includes(searchQuery.toLowerCase());
-
-            if (matchesSearch) {
-              list.push({
-                id: `due-${d.id}`,
-                type: "debt_due",
-                amount: d.amount,
-                categoryOrSource: `Loan Payoff Due: ${d.debtName}`,
-                date: d.dueDate,
-                notes: `Full loan balance is scheduled to be cleared with ${d.personName}.`,
-              });
+          if (startDate && dueDate) {
+            const repaymentsList = d.repayments || [];
+            let nextPaymentDate = startDate;
+            if (repaymentsList.length > 0) {
+              const last = toSafeDate(repaymentsList[repaymentsList.length - 1].date);
+              if (last) nextPaymentDate = last;
             }
-          } else if (isSameDay(nextPaymentDate, date)) {
-            // Estimate EMI amount
-            const P = d.amount;
-            const R = d.interestRate || 0;
-            const endDate = dueDate;
-            const durationInDays = differenceInDays(endDate, startDate);
-            const T = Math.max(0.01, durationInDays / 365.25);
-            const interest =
-              d.interestType === "compound"
-                ? P * Math.pow(1 + R / 100, T) - P
-                : P * (R / 100) * T;
-            const totalPayable = P + interest;
+            if (d.repaymentFrequency === "daily") nextPaymentDate = addDays(nextPaymentDate, 1);
+            else if (d.repaymentFrequency === "weekly") nextPaymentDate = addWeeks(nextPaymentDate, 1);
+            else if (d.repaymentFrequency === "monthly") nextPaymentDate = addMonths(nextPaymentDate, 1);
+            else if (d.repaymentFrequency === "quarterly") nextPaymentDate = addMonths(nextPaymentDate, 3);
+            else if (d.repaymentFrequency === "yearly") nextPaymentDate = addYears(nextPaymentDate, 1);
 
-            let cyclesPerYear = 12;
-            if (d.repaymentFrequency === "daily") cyclesPerYear = 365;
-            else if (d.repaymentFrequency === "weekly") cyclesPerYear = 52;
-            else if (d.repaymentFrequency === "quarterly") cyclesPerYear = 4;
-            else if (d.repaymentFrequency === "yearly") cyclesPerYear = 1;
-
-            const totalCycles = Math.max(1, Math.round(T * cyclesPerYear));
-            const emiAmount = totalPayable / totalCycles;
-
-            const matchesSearch = !searchQuery ||
-              d.debtName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-              d.personName.toLowerCase().includes(searchQuery.toLowerCase());
-
-            if (matchesSearch) {
-              list.push({
-                id: `emi-${d.id}`,
+            const nextKey = toISTDayKey(Timestamp.fromDate(nextPaymentDate));
+            if (nextKey && nextKey !== dueKey) {
+              const durationInDays = Math.max(1, differenceInDays(dueDate, startDate));
+              const T = Math.max(0.01, durationInDays / 365.25);
+              const R = d.interestRate || 0;
+              const interest =
+                d.interestType === "compound"
+                  ? d.amount * Math.pow(1 + R / 100, T) - d.amount
+                  : d.amount * (R / 100) * T;
+              pushEvent({
+                id: `demi-${d.id}`,
                 type: "debt_emi",
-                amount: emiAmount,
-                categoryOrSource: `EMI Due: ${d.debtName}`,
-                date: Timestamp.fromDate(nextPaymentDate),
-                notes: `Estimated payment of ${formatCurrency(emiAmount)} frequency cycle for ${d.personName}.`,
+                amount: Math.round(((d.amount + interest) / Math.max(1, Math.round(T * 12))) * 100) / 100,
+                title: `Scheduled Debt Payment: ${d.debtName}`,
+                dayKey: nextKey,
+                notes: `${d.personName}`,
               });
             }
           }
         });
-      }
     }
 
-    return { totalExp, totalInc, list };
-  };
+    return map;
+  }, [
+    expenses,
+    incomes,
+    bills,
+    subscriptions,
+    goals,
+    goalContributions,
+    debts,
+    enabledTypes,
+    searchQuery,
+  ]);
 
-  // Click handler
-  const handleDayClick = (date: Date) => {
-    setSelectedDate(date);
-    setDetailsOpen(true);
-  };
-
-  // Color heatmap code rules:
-  // - High expense days (spent > 5000 INR) -> Dark Red
-  // - Normal expense days -> Pink
-  // - Income only days -> Green
-  // - No transaction days -> Neutral
-  const getDayHeatmapClass = (totalExp: number, totalInc: number) => {
-    if (totalExp > 0) {
-      if (totalExp >= 5000) {
-        return "bg-red-950/40 text-red-400 border-red-500/30 hover:bg-red-950/60";
-      }
-      return "bg-primary/5 text-primary border-primary/20 hover:bg-primary/10";
+  const displayedDays = useMemo(() => {
+    if (viewMode === "daily") return [currentDate];
+    if (viewMode === "weekly") {
+      return eachDayOfInterval({
+        start: startOfWeek(currentDate),
+        end: endOfWeek(currentDate),
+      });
     }
-    if (totalInc > 0) {
-      return "bg-emerald-950/20 text-emerald-400 border-emerald-500/20 hover:bg-emerald-950/30";
-    }
-    return "bg-card/30 text-muted-foreground border-border hover:bg-accent/30";
+    return eachDayOfInterval({
+      start: startOfMonth(currentDate),
+      end: endOfMonth(currentDate),
+    });
+  }, [viewMode, currentDate]);
+
+  const startOffset = viewMode === "monthly" ? getDay(startOfMonth(currentDate)) : 0;
+
+  const navigatePrev = () => {
+    if (viewMode === "monthly") setCurrentDate((d) => subMonths(d, 1));
+    else if (viewMode === "weekly") setCurrentDate((d) => subWeeks(d, 1));
+    else setCurrentDate((d) => subDays(d, 1));
   };
 
-  const selectedDayData = selectedDate ? getTransactionsForDay(selectedDate) : null;
+  const navigateNext = () => {
+    if (viewMode === "monthly") setCurrentDate((d) => addMonths(d, 1));
+    else if (viewMode === "weekly") setCurrentDate((d) => addWeeks(d, 1));
+    else setCurrentDate((d) => addDays(d, 1));
+  };
+
+  const periodTitle =
+    viewMode === "monthly"
+      ? format(currentDate, "MMMM yyyy")
+      : viewMode === "weekly"
+      ? `${format(startOfWeek(currentDate), "MMM d")} – ${format(
+          endOfWeek(currentDate),
+          "MMM d, yyyy"
+        )}`
+      : format(currentDate, "eeee, MMM dd, yyyy");
+
+  const selectedDayEvents = useMemo(
+    () => (selectedDayKey ? eventsByDay.get(selectedDayKey) || [] : []),
+    [selectedDayKey, eventsByDay]
+  );
+  const selectedDayTotals = useMemo(() => {
+    const inc = selectedDayEvents
+      .filter((e) => e.type === "income")
+      .reduce((s, e) => s + e.amount, 0);
+    const exp = selectedDayEvents
+      .filter((e) => e.type === "expense")
+      .reduce((s, e) => s + e.amount, 0);
+    return { inc, exp };
+  }, [selectedDayEvents]);
 
   return (
     <>
-      {/* Page Header */}
       <PageHeader
-        title="Calendar"
-        description="Visualize your daily expenditures and earnings in a heatmap grid."
+        title="Financial Calendar"
+        description="Monthly, weekly, and daily IST schedule of income, expenses, bills, EMIs, subscriptions, and savings goals."
+        action={
+          <div className="flex items-center gap-1.5 bg-card border border-border rounded-xl p-1">
+            {(["monthly", "weekly", "daily"] as const).map((mode) => (
+              <Button
+                key={mode}
+                size="xs"
+                variant={viewMode === mode ? "default" : "ghost"}
+                onClick={() => setViewMode(mode)}
+                className="rounded-lg capitalize text-xs h-7 px-3"
+              >
+                {mode}
+              </Button>
+            ))}
+          </div>
+        }
       />
 
-      <div className="space-y-6 select-none">
-        {/* Search & Filter Controls */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 bg-card/40 p-4 rounded-2xl border border-border">
-          {/* Search bar */}
-          <div className="relative">
-            <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-            <Input
-              placeholder="Search details..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="pl-9 bg-background/50 border-input text-xs h-9"
-            />
+      <div className="space-y-4 select-none">
+        {/* Search & Event Type Filters */}
+        <div className="bg-card/40 p-4 rounded-2xl border border-border space-y-3">
+          <div className="flex flex-col sm:flex-row gap-3 items-center justify-between">
+            <div className="relative w-full sm:max-w-xs">
+              <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+              <Input
+                placeholder="Search calendar events..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="pl-9 bg-background/50 border-input text-xs h-9"
+              />
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  { key: "income", label: "Income", color: "bg-emerald-500" },
+                  { key: "expense", label: "Expenses", color: "bg-primary" },
+                  { key: "bills", label: "Bills & EMIs", color: "bg-amber-500" },
+                  { key: "subscriptions", label: "Subscriptions", color: "bg-violet-500" },
+                  { key: "goals", label: "Goals", color: "bg-cyan-500" },
+                  { key: "debts", label: "Debts", color: "bg-red-500" },
+                ] as const
+              ).map((f) => {
+                const active = enabledTypes[f.key];
+                return (
+                  <Button
+                    key={f.key}
+                    size="xs"
+                    variant={active ? "default" : "outline"}
+                    onClick={() =>
+                      setEnabledTypes((prev) => ({ ...prev, [f.key]: !prev[f.key] }))
+                    }
+                    className="rounded-xl text-[11px] h-7 px-2.5 gap-1.5"
+                  >
+                    <span className={cn("h-2 w-2 rounded-full", f.color)} />
+                    {f.label}
+                  </Button>
+                );
+              })}
+            </div>
           </div>
 
-          {/* Type Select Filter */}
-          <div>
-            <Select value={selectedType} onValueChange={(val) => setSelectedType(val || "all")}>
-              <SelectTrigger className="bg-background/50 border-input text-xs h-9">
-                <SelectValue placeholder="All Types" />
-              </SelectTrigger>
-              <SelectContent className="bg-card border-border">
-                <SelectItem value="all">All Types</SelectItem>
-                <SelectItem value="expense">Expenses</SelectItem>
-                <SelectItem value="income">Incomes</SelectItem>
-                <SelectItem value="debt">Debts</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-
-          {/* Category Select Filter */}
-          <div>
-            <Select value={selectedCategory} onValueChange={(val) => setSelectedCategory(val || "all")}>
-              <SelectTrigger className="bg-background/50 border-input text-xs h-9">
-                <SelectValue placeholder="All Categories" />
-              </SelectTrigger>
-              <SelectContent className="bg-card border-border max-h-[200px] overflow-y-auto">
-                <SelectItem value="all">All Categories</SelectItem>
-                {uniqueCategories.map((cat) => (
-                  <SelectItem key={cat} value={cat} className="capitalize text-xs">
-                    {cat}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
-
-        {/* Navigation Control & Heatmap Legends */}
-        <div className="flex flex-col sm:flex-row justify-between items-center gap-4 bg-card/40 p-4 rounded-2xl border border-border">
-          {/* Controls */}
-          <div className="flex items-center gap-3 w-full sm:w-auto">
-            <CalendarDays className="h-5 w-5 text-muted-foreground" />
-            <span className="text-base font-bold min-w-[140px]">
-              {format(currentDate, "MMMM yyyy")}
-            </span>
-            <div className="flex gap-1 ml-auto sm:ml-4">
-              <Button variant="outline" size="icon" className="h-8 w-8 rounded-lg" onClick={prevMonth}>
+          <div className="flex items-center justify-between pt-2 border-t border-border/50">
+            <div className="flex items-center gap-2">
+              <CalendarDays className="h-4 w-4 text-primary" />
+              <span className="text-sm sm:text-base font-bold">{periodTitle}</span>
+              <Badge variant="outline" className="text-[10px]">
+                Asia/Kolkata
+              </Badge>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <Button variant="outline" size="icon" className="h-8 w-8 rounded-lg" onClick={navigatePrev}>
                 <ChevronLeft className="h-4 w-4" />
               </Button>
-              <Button variant="outline" size="icon" className="h-8 w-8 rounded-lg" onClick={nextMonth}>
+              <Button
+                variant="outline"
+                size="xs"
+                className="h-8 rounded-lg text-xs"
+                onClick={() => {
+                  const p = getISTDateParts(new Date());
+                  setCurrentDate(new Date(p.year, p.month - 1, p.day));
+                }}
+              >
+                Today
+              </Button>
+              <Button variant="outline" size="icon" className="h-8 w-8 rounded-lg" onClick={navigateNext}>
                 <ChevronRight className="h-4 w-4" />
               </Button>
             </div>
           </div>
-
-          {/* Heatmap Legends/Filters */}
-          <div className="flex flex-wrap items-center gap-2 text-[10px] sm:text-xs font-semibold">
-            <button
-              onClick={() => setActiveFilter(activeFilter === "no-data" ? "all" : "no-data")}
-              className={cn(
-                "flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border transition-all cursor-pointer text-muted-foreground hover:text-foreground",
-                activeFilter === "no-data"
-                  ? "border-foreground bg-accent text-foreground ring-1 ring-foreground"
-                  : "border-transparent bg-transparent"
-              )}
-            >
-              <span className="h-3.5 w-3.5 rounded bg-card border border-border block" />
-              No Data
-            </button>
-            <button
-              onClick={() => setActiveFilter(activeFilter === "income-only" ? "all" : "income-only")}
-              className={cn(
-                "flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border transition-all cursor-pointer text-muted-foreground hover:text-foreground",
-                activeFilter === "income-only"
-                  ? "border-emerald-500 bg-emerald-950/20 text-emerald-400 ring-1 ring-emerald-500"
-                  : "border-transparent bg-transparent"
-              )}
-            >
-              <span className="h-3.5 w-3.5 rounded bg-emerald-950/20 border border-emerald-500/20 block" />
-              Income Only
-            </button>
-            <button
-              onClick={() => setActiveFilter(activeFilter === "expense" ? "all" : "expense")}
-              className={cn(
-                "flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border transition-all cursor-pointer text-muted-foreground hover:text-foreground",
-                activeFilter === "expense"
-                  ? "border-primary bg-primary/10 text-primary ring-1 ring-primary"
-                  : "border-transparent bg-transparent"
-              )}
-            >
-              <span className="h-3.5 w-3.5 rounded bg-primary/5 border border-primary/20 block" />
-              Expense
-            </button>
-            <button
-              onClick={() => setActiveFilter(activeFilter === "high-expense" ? "all" : "high-expense")}
-              className={cn(
-                "flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border transition-all cursor-pointer text-muted-foreground hover:text-foreground",
-                activeFilter === "high-expense"
-                  ? "border-red-500 bg-red-950/40 text-red-400 ring-1 ring-red-500"
-                  : "border-transparent bg-transparent"
-              )}
-            >
-              <span className="h-3.5 w-3.5 rounded bg-red-950/40 border border-red-500/30 block" />
-              High Expense (≥5K)
-            </button>
-          </div>
         </div>
 
-        {/* Heatmap Calendar Sheet Grid */}
-        <Card className="glass-card border-border overflow-hidden">
-          <CardContent className="p-4 sm:p-6">
-            {/* Week days labels */}
-            <div className="grid grid-cols-7 gap-2 text-center text-xs font-bold text-muted-foreground mb-3 uppercase tracking-wider">
-              <span>Sun</span>
-              <span>Mon</span>
-              <span>Tue</span>
-              <span>Wed</span>
-              <span>Thu</span>
-              <span>Fri</span>
-              <span>Sat</span>
-            </div>
-
-            {/* Calendar Cells Grid */}
-            <div className="grid grid-cols-7 gap-2">
-              {/* Offset padding spacing cells */}
-              {Array.from({ length: startOffset }).map((_, idx) => (
-                <div key={`offset-${idx}`} className="aspect-square rounded-2xl bg-card/5 border border-border/20 opacity-30" />
-              ))}
-
-              {/* Real day cells */}
-              {daysInMonth.map((day) => {
-                const { totalExp, totalInc, list } = getTransactionsForDay(day);
-                const hasDebtEvent = list.some((tx) => tx.type.startsWith("debt"));
-                const isMatch = (() => {
-                  if (activeFilter === "all") return true;
-                  if (activeFilter === "no-data") return totalExp === 0 && totalInc === 0;
-                  if (activeFilter === "income-only") return totalInc > 0 && totalExp === 0;
-                  if (activeFilter === "expense") return totalExp > 0;
-                  if (activeFilter === "high-expense") return totalExp >= 5000;
-                  return true;
-                })();
-
-                const displayExp = isMatch ? totalExp : 0;
-                const displayInc = isMatch ? totalInc : 0;
-                const heatmapClass = getDayHeatmapClass(displayExp, displayInc);
-                const isCurrentToday = isToday(day);
-
+        {/* Daily View */}
+        {viewMode === "daily" ? (
+          <Card className="glass-card border-border">
+            <CardContent className="p-6 space-y-4">
+              {(() => {
+                const dayKey = toLocalDayKey(currentDate);
+                const list = eventsByDay.get(dayKey) || [];
+                if (list.length === 0) {
+                  return (
+                    <p className="py-12 text-center text-xs text-muted-foreground">
+                      No financial events recorded or scheduled for {periodTitle}.
+                    </p>
+                  );
+                }
                 return (
-                  <motion.div
-                    key={day.toString()}
-                    whileHover={isMatch ? { scale: 1.02 } : undefined}
-                    className={cn(
-                      "aspect-square rounded-2xl border p-2 flex flex-col justify-between transition-all",
-                      heatmapClass,
-                      isCurrentToday ? "ring-2 ring-primary ring-offset-2 ring-offset-background" : "",
-                      !isMatch ? "opacity-20 cursor-not-allowed border-border/40" : "cursor-pointer"
-                    )}
-                    onClick={() => isMatch && handleDayClick(day)}
-                  >
-                    <div className="flex justify-between items-center">
-                      <span className={cn("text-xs font-bold", isCurrentToday ? "text-primary font-black" : "")}>
-                        {format(day, "d")}
-                      </span>
-                      <div className="flex gap-1 items-center">
-                        {hasDebtEvent && (
-                          <span className="h-1.5 w-1.5 rounded-full bg-amber-500" title="Scheduled Debt Payment/Payoff" />
-                        )}
-                        {isCurrentToday && (
-                          <Badge className="h-1.5 w-1.5 rounded-full bg-primary p-0" />
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Tiny stats info inside cell */}
-                    <div className="hidden sm:flex flex-col text-[10px] font-bold tracking-tight text-right w-full mt-auto">
-                      {displayInc > 0 && (
-                        <span className="text-emerald-500 truncate">+{formatCurrency(displayInc)}</span>
-                      )}
-                      {displayExp > 0 && (
-                        <span className="text-primary truncate">-{formatCurrency(displayExp)}</span>
-                      )}
-                    </div>
-                  </motion.div>
+                  <div className="divide-y divide-border/60">
+                    {list.map((ev) => {
+                      const meta = EVENT_META[ev.type];
+                      return (
+                        <div key={ev.id} className="py-3 flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span className={cn("h-2.5 w-2.5 rounded-full shrink-0", meta.dotColor)} />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <p className="text-sm font-semibold capitalize truncate">{ev.title}</p>
+                                <Badge variant="outline" className={cn("text-[9px]", meta.badgeClass)}>
+                                  {meta.label}
+                                </Badge>
+                              </div>
+                              {ev.notes && (
+                                <p className="text-xs text-muted-foreground truncate">{ev.notes}</p>
+                              )}
+                            </div>
+                          </div>
+                          <span className="text-sm font-bold shrink-0">{formatCurrency(ev.amount)}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
                 );
-              })}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Day Transaction List Details Dialog */}
-      <Dialog open={detailsOpen} onOpenChange={setDetailsOpen}>
-        <DialogContent className="sm:max-w-[450px] premium-dropdown border-border">
-          <DialogHeader>
-            <DialogTitle>
-              {selectedDate ? format(selectedDate, "eeee, MMMM dd, yyyy") : "Transactions"}
-            </DialogTitle>
-            <DialogDescription>
-              Details of cash movements on this calendar day.
-            </DialogDescription>
-          </DialogHeader>
-
-          {selectedDayData && (
-            <div className="space-y-4">
-              {/* Day totals overview */}
-              <div className="grid grid-cols-2 gap-3 bg-card/60 p-3.5 rounded-xl border border-border">
-                <div className="flex items-center gap-2">
-                  <div className="h-7 w-7 rounded-lg bg-emerald-500/10 text-emerald-500 flex items-center justify-center shrink-0">
-                    <TrendingUp className="h-4 w-4" />
-                  </div>
-                  <div>
-                    <span className="text-[10px] text-muted-foreground uppercase font-semibold">Total In</span>
-                    <p className="text-sm font-bold text-emerald-500">{formatCurrency(selectedDayData.totalInc)}</p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <div className="h-7 w-7 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
-                    <TrendingDown className="h-4 w-4" />
-                  </div>
-                  <div>
-                    <span className="text-[10px] text-muted-foreground uppercase font-semibold">Total Out</span>
-                    <p className="text-sm font-bold text-primary">{formatCurrency(selectedDayData.totalExp)}</p>
-                  </div>
-                </div>
+              })()}
+            </CardContent>
+          </Card>
+        ) : (
+          /* Monthly / Weekly Grid View */
+          <Card className="glass-card border-border overflow-hidden">
+            <CardContent className="p-3 sm:p-5">
+              <div className="grid grid-cols-7 gap-2 text-center text-xs font-bold text-muted-foreground mb-3 uppercase tracking-wider">
+                <span>Sun</span>
+                <span>Mon</span>
+                <span>Tue</span>
+                <span>Wed</span>
+                <span>Thu</span>
+                <span>Fri</span>
+                <span>Sat</span>
               </div>
 
-              {/* Transactions list */}
-              {selectedDayData.list.length === 0 ? (
-                <div className="text-center py-8 text-xs text-muted-foreground">
-                  No transaction recorded on this day.
-                </div>
-              ) : (
-                <div className="divide-y divide-border/60 max-h-[260px] overflow-y-auto pr-1 no-scrollbar border rounded-xl bg-card/20 border-border">
-                  {selectedDayData.list.map((tx) => (
-                    <div key={tx.id} className="flex justify-between items-center p-3 hover:bg-accent/40">
-                      <div>
-                        <p className="text-xs font-semibold capitalize text-foreground">{tx.categoryOrSource}</p>
-                        <p className="text-[10px] text-muted-foreground leading-relaxed truncate max-w-[240px]">
-                          {tx.notes || "No extra notes"}
-                        </p>
+              <div className="grid grid-cols-7 gap-2">
+                {Array.from({ length: startOffset }).map((_, idx) => (
+                  <div
+                    key={`offset-${idx}`}
+                    className="min-h-[80px] sm:min-h-[100px] rounded-2xl bg-card/5 border border-border/20 opacity-30"
+                  />
+                ))}
+
+                {displayedDays.map((day) => {
+                  const dayKey = toLocalDayKey(day);
+                  const list = eventsByDay.get(dayKey) || [];
+                  const totalExp = list
+                    .filter((e) => e.type === "expense")
+                    .reduce((s, e) => s + e.amount, 0);
+                  const totalInc = list
+                    .filter((e) => e.type === "income")
+                    .reduce((s, e) => s + e.amount, 0);
+                  const isTodayIST = dayKey === todayISTKey;
+                  const uniqueTypes = Array.from(new Set(list.map((e) => e.type)));
+
+                  return (
+                    <motion.div
+                      key={dayKey}
+                      whileHover={{ scale: 1.02 }}
+                      onClick={() => {
+                        setSelectedDayKey(dayKey);
+                        setDetailsOpen(true);
+                      }}
+                      className={cn(
+                        "min-h-[82px] sm:min-h-[105px] rounded-2xl border p-2 flex flex-col justify-between cursor-pointer transition-all",
+                        totalExp >= 5000
+                          ? "bg-red-950/35 border-red-500/30"
+                          : totalExp > 0
+                          ? "bg-primary/5 border-primary/20"
+                          : totalInc > 0
+                          ? "bg-emerald-950/20 border-emerald-500/20"
+                          : "bg-card/30 border-border hover:bg-accent/30",
+                        isTodayIST && "ring-2 ring-primary ring-offset-2 ring-offset-background"
+                      )}
+                    >
+                      <div className="flex justify-between items-center">
+                        <span className={cn("text-xs font-bold", isTodayIST && "text-primary font-black")}>
+                          {format(day, "d")}
+                        </span>
+                        <div className="flex gap-1 items-center flex-wrap justify-end">
+                          {uniqueTypes.slice(0, 4).map((t) => (
+                            <span
+                              key={t}
+                              className={cn("h-1.5 w-1.5 rounded-full", EVENT_META[t].dotColor)}
+                              title={EVENT_META[t].label}
+                            />
+                          ))}
+                        </div>
                       </div>
-                      <span className={`text-xs font-bold ${
-                        tx.type === "income"
-                          ? "text-emerald-500"
-                          : tx.type.startsWith("debt")
-                          ? "text-amber-500 font-semibold"
-                          : "text-primary"
-                      }`}>
-                        {tx.type === "income" ? "+" : tx.type.startsWith("debt") ? "" : "-"}
-                        {formatCurrency(tx.amount)}
-                      </span>
-                    </div>
-                  ))}
+
+                      {viewMode === "weekly" && list.length > 0 && (
+                        <div className="space-y-0.5 my-1 overflow-hidden">
+                          {list.slice(0, 2).map((ev) => (
+                            <p key={ev.id} className="text-[9px] truncate text-foreground/80">
+                              • {ev.title}
+                            </p>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="hidden sm:flex flex-col text-[10px] font-bold tracking-tight text-right mt-auto">
+                        {totalInc > 0 && (
+                          <span className="text-emerald-500 truncate">+{formatCurrency(totalInc)}</span>
+                        )}
+                        {totalExp > 0 && (
+                          <span className="text-primary truncate">-{formatCurrency(totalExp)}</span>
+                        )}
+                        {totalInc === 0 && totalExp === 0 && list.length > 0 && (
+                          <span className="text-[9px] text-amber-500 truncate">
+                            {list.length} reminder{list.length > 1 ? "s" : ""}
+                          </span>
+                        )}
+                      </div>
+                    </motion.div>
+                  );
+                })}
+              </div>
+            </CardContent>
+          </Card>
+        )}
+      </div>
+
+      {/* Day Details Modal */}
+      <Dialog open={detailsOpen} onOpenChange={setDetailsOpen}>
+        <DialogContent className="sm:max-w-[480px] premium-dropdown border-border">
+          <DialogHeader>
+            <DialogTitle>{selectedDayKey || "Day Details"}</DialogTitle>
+            <DialogDescription>
+              All recorded transactions, bills, EMIs, subscriptions, and goals on this date (IST).
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-3 bg-card/60 p-3 rounded-xl border border-border">
+              <div className="flex items-center gap-2">
+                <TrendingUp className="h-4 w-4 text-emerald-500" />
+                <div>
+                  <span className="text-[10px] text-muted-foreground uppercase block">Income</span>
+                  <span className="text-sm font-bold text-emerald-500">
+                    {formatCurrency(selectedDayTotals.inc)}
+                  </span>
                 </div>
-              )}
+              </div>
+              <div className="flex items-center gap-2">
+                <TrendingDown className="h-4 w-4 text-primary" />
+                <div>
+                  <span className="text-[10px] text-muted-foreground uppercase block">Expenses</span>
+                  <span className="text-sm font-bold text-primary">
+                    {formatCurrency(selectedDayTotals.exp)}
+                  </span>
+                </div>
+              </div>
             </div>
-          )}
+
+            {selectedDayEvents.length === 0 ? (
+              <p className="text-center py-8 text-xs text-muted-foreground">
+                No financial events on this date.
+              </p>
+            ) : (
+              <div className="divide-y divide-border/60 max-h-[280px] overflow-y-auto border rounded-xl border-border">
+                {selectedDayEvents.map((ev) => {
+                  const meta = EVENT_META[ev.type];
+                  return (
+                    <div key={ev.id} className="flex items-center justify-between p-3 gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <p className="text-xs font-semibold capitalize truncate">{ev.title}</p>
+                          <Badge variant="outline" className={cn("text-[9px]", meta.badgeClass)}>
+                            {meta.label}
+                          </Badge>
+                        </div>
+                        {ev.notes && (
+                          <p className="text-[10px] text-muted-foreground truncate">{ev.notes}</p>
+                        )}
+                      </div>
+                      <span className="text-xs font-bold shrink-0">{formatCurrency(ev.amount)}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </DialogContent>
       </Dialog>
     </>

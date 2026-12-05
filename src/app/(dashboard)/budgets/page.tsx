@@ -7,12 +7,19 @@ import {
   onSnapshotListener,
   deleteDocument,
   updateDocument,
+  setDocument,
   getDocuments,
   where,
   orderBy,
+  Timestamp,
 } from "@/lib/firebase/firestore";
 import { formatCurrency } from "@/lib/utils";
-import { getISTMonthBoundsFromKey, isWithinISTBounds } from "@/lib/date-utils";
+import {
+  getISTMonthBoundsFromKey,
+  getISTPreviousMonthBounds,
+  isWithinISTBounds,
+  parseMonthKey,
+} from "@/lib/date-utils";
 import { calculateBudgetSummary } from "@/lib/financial-calculations";
 import { useCurrentISTMonth } from "@/hooks/use-current-month";
 import { Budget, Expense } from "@/types";
@@ -41,6 +48,7 @@ import {
   RefreshCw,
   History,
   Lock,
+  CopyPlus,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
@@ -53,6 +61,7 @@ export default function BudgetsPage() {
   const [budgets, setBudgets] = useState<Budget[]>([]);
   const [monthExpenses, setMonthExpenses] = useState<Expense[]>([]);
   const [syncing, setSyncing] = useState(false);
+  const [carryingForward, setCarryingForward] = useState(false);
 
   // Dialog & Edit states
   const [formOpen, setFormOpen] = useState(false);
@@ -165,6 +174,90 @@ export default function BudgetsPage() {
     setFormOpen(true);
   };
 
+  // Optional user-controlled carry-forward from previous month (never overwrites existing categories)
+  const handleCarryForward = async (includeUnspentSurplus: boolean) => {
+    if (!user) return;
+    setCarryingForward(true);
+    try {
+      const prevBounds = getISTPreviousMonthBounds(selectedBounds.start);
+      const prevBudgets = (await getDocuments(user.uid, "budgets", [
+        where("month", "==", prevBounds.monthKey),
+      ])) as Budget[];
+
+      if (prevBudgets.length === 0) {
+        toast.info(`No budgets found in ${prevBounds.label} to carry forward.`);
+        setCarryingForward(false);
+        return;
+      }
+
+      const existingCategories = new Set(budgets.map((b) => b.category));
+      const toCreate = prevBudgets.filter((b) => !existingCategories.has(b.category));
+      if (toCreate.length === 0) {
+        toast.info(`All categories from ${prevBounds.label} already exist in ${selectedBounds.label}.`);
+        setCarryingForward(false);
+        return;
+      }
+
+      const prevExpenses = includeUnspentSurplus
+        ? ((await getDocuments(user.uid, "expenses", [
+            where("date", ">=", prevBounds.startTimestamp),
+            where("date", "<", prevBounds.endTimestamp),
+          ])) as Expense[])
+        : [];
+
+      const parsedTarget = parseMonthKey(selectedMonth);
+      let createdCount = 0;
+
+      for (const prev of toCreate) {
+        let carryAmount = 0;
+        if (includeUnspentSurplus) {
+          const prevSpent = prevExpenses
+            .filter(
+              (e) =>
+                e.category === prev.category &&
+                isWithinISTBounds(e.date, prevBounds.start, prevBounds.endExclusive)
+            )
+            .reduce((s, e) => s + (Number(e.amount) || 0), 0);
+          carryAmount = Math.max(0, Math.round((Number(prev.limit) - prevSpent) * 100) / 100);
+        }
+
+        const currentCatSpent = monthExpenses
+          .filter((e) => e.category === prev.category)
+          .reduce((s, e) => s + (Number(e.amount) || 0), 0);
+
+        const deterministicId = `${selectedMonth}_${prev.category}`;
+        await setDocument(
+          user.uid,
+          "budgets",
+          deterministicId,
+          {
+            userId: user.uid,
+            category: prev.category,
+            limit: Math.round((Number(prev.limit) + carryAmount) * 100) / 100,
+            spent: currentCatSpent,
+            month: selectedMonth,
+            year: parsedTarget?.year ?? selectedBounds.year,
+            monthNumber: parsedTarget?.month ?? selectedBounds.month,
+            carryForwardAmount: carryAmount,
+            carriedFromMonth: prevBounds.monthKey,
+            createdAt: Timestamp.now(),
+          },
+          false
+        );
+        createdCount += 1;
+      }
+
+      toast.success(
+        `Carried forward ${createdCount} ${createdCount === 1 ? "budget" : "budgets"} from ${prevBounds.label}`
+      );
+    } catch (err) {
+      console.error(err);
+      toast.error("Failed to carry forward budgets");
+    } finally {
+      setCarryingForward(false);
+    }
+  };
+
   const getBudgetBadge = (percent: number) => {
     if (percent >= 100) {
       return (
@@ -215,6 +308,34 @@ export default function BudgetsPage() {
               <History className="mr-1.5 h-3.5 w-3.5" />
               Historical Budgets
             </Link>
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    variant="outline"
+                    disabled={carryingForward}
+                    className="rounded-xl border-border bg-card hover:bg-accent text-xs font-semibold"
+                  >
+                    <CopyPlus className="mr-1.5 h-3.5 w-3.5 text-primary" />
+                    Carry Forward
+                  </Button>
+                }
+              />
+              <DropdownMenuContent align="end" className="w-[240px] premium-dropdown">
+                <DropdownMenuItem
+                  onClick={() => handleCarryForward(false)}
+                  className="cursor-pointer text-xs font-medium"
+                >
+                  Copy previous month limits
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => handleCarryForward(true)}
+                  className="cursor-pointer text-xs font-medium"
+                >
+                  Copy limits + carry unspent surplus
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
             <Button
               onClick={handleAddNew}
               className="rounded-xl bg-primary hover:bg-primary/95 shadow-sm flex-1 sm:flex-initial"

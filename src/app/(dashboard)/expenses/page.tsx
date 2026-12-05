@@ -4,7 +4,8 @@ import { useEffect, useState, Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useAuthStore } from "@/stores/auth-store";
-import { onSnapshotListener, deleteDocument, where, orderBy } from "@/lib/firebase/firestore";
+import { onSnapshotListener, deleteDocument, adjustWalletBalance, where, orderBy } from "@/lib/firebase/firestore";
+import { deleteUserAttachment } from "@/lib/firebase/storage";
 import { formatCurrency } from "@/lib/utils";
 import {
   formatSafeDate,
@@ -22,6 +23,7 @@ import { PageHeader } from "@/components/shared/page-header";
 import { EmptyState } from "@/components/shared/empty-state";
 import { ListSkeleton } from "@/components/shared/loading-skeleton";
 import { ExpenseForm } from "@/components/expenses/expense-form";
+import { ReceiptScannerDialog } from "@/components/expenses/receipt-scanner-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -51,6 +53,10 @@ import {
   CalendarDays,
   History,
   TrendingDown,
+  ScanLine,
+  Paperclip,
+  Repeat,
+  Wallet as WalletIcon,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
@@ -69,7 +75,9 @@ function ExpensesContent() {
 
   // Dialog States
   const [formOpen, setFormOpen] = useState(action === "add");
+  const [scannerOpen, setScannerOpen] = useState(action === "scan");
   const [selectedExpense, setSelectedExpense] = useState<Expense | null>(null);
+  const [visibleCount, setVisibleCount] = useState(20);
 
   // Search & Filter States
   const [search, setSearch] = useState("");
@@ -106,12 +114,18 @@ function ExpensesContent() {
     return () => unsubscribe();
   }, [user, currentMonth]);
 
-  const handleDelete = async (id: string) => {
+  const handleDelete = async (expense: Expense) => {
     if (!user) return;
 
     if (confirm("Are you sure you want to delete this expense?")) {
       try {
-        await deleteDocument(user.uid, "expenses", id);
+        await deleteDocument(user.uid, "expenses", expense.id);
+        if (expense.walletId) {
+          await adjustWalletBalance(user.uid, expense.walletId, Number(expense.amount) || 0);
+        }
+        if (expense.attachment?.path) {
+          await deleteUserAttachment(expense.attachment.path);
+        }
         toast.success("Expense deleted successfully");
       } catch (err) {
         console.error(err);
@@ -189,6 +203,13 @@ function ExpensesContent() {
               <History className="mr-1.5 h-3.5 w-3.5" />
               Past Months
             </Link>
+            <Button
+              variant="outline"
+              onClick={() => setScannerOpen(true)}
+              className="rounded-xl border-border bg-card hover:bg-accent"
+            >
+              <ScanLine className="mr-1.5 h-4 w-4 text-primary" /> Scan Receipt
+            </Button>
             <Button
               onClick={handleAddNew}
               className="rounded-xl bg-primary hover:bg-primary/95 shadow-sm flex-1 sm:flex-initial"
@@ -352,7 +373,7 @@ function ExpensesContent() {
               <CardContent className="p-0">
                 <div className="divide-y divide-border/60">
                   <AnimatePresence initial={false}>
-                    {filteredExpenses.map((expense) => (
+                    {filteredExpenses.slice(0, visibleCount).map((expense) => (
                       <motion.div
                         key={expense.id}
                         initial={{ opacity: 0 }}
@@ -362,13 +383,38 @@ function ExpensesContent() {
                         className="flex items-center justify-between p-4 hover:bg-accent/40 transition-colors"
                       >
                         <div className="flex items-center gap-3 min-w-0">
-                          <div className="h-9 w-9 rounded-xl bg-background border border-border flex items-center justify-center text-base shadow-sm">
+                          <div className="h-9 w-9 rounded-xl bg-background border border-border flex items-center justify-center text-base shadow-sm shrink-0">
                             {getCategoryIcon(expense.category)}
                           </div>
                           <div className="min-w-0">
-                            <p className="text-sm font-semibold capitalize text-foreground truncate">
-                              {getCategoryLabel(expense.category)}
-                            </p>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <p className="text-sm font-semibold capitalize text-foreground truncate">
+                                {expense.merchantName || getCategoryLabel(expense.category)}
+                              </p>
+                              {expense.walletName && (
+                                <Badge variant="outline" className="text-[9px] px-1.5 py-0 gap-1">
+                                  <WalletIcon className="h-2.5 w-2.5" />
+                                  {expense.walletName}
+                                </Badge>
+                              )}
+                              {expense.isRecurring && (
+                                <Badge variant="secondary" className="text-[9px] px-1.5 py-0 gap-1 bg-primary/10 text-primary border-none">
+                                  <Repeat className="h-2.5 w-2.5" />
+                                  {expense.recurrenceFrequency || "Recurring"}
+                                </Badge>
+                              )}
+                              {expense.attachment?.url && (
+                                <a
+                                  href={expense.attachment.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-0.5 text-[9px] px-1.5 py-0.5 rounded bg-secondary text-foreground hover:text-primary"
+                                  title="View attached receipt"
+                                >
+                                  <Paperclip className="h-2.5 w-2.5" /> Receipt
+                                </a>
+                              )}
+                            </div>
                             <p className="text-[11px] text-muted-foreground truncate leading-relaxed">
                               {expense.notes || formatSafeDate(expense.date, "MMMM dd, yyyy")}
                             </p>
@@ -380,6 +426,11 @@ function ExpensesContent() {
                             <span className="text-sm font-bold tracking-tight text-primary">
                               -{formatCurrency(expense.amount)}
                             </span>
+                            {expense.currency && expense.currency !== "INR" && expense.originalAmount && (
+                              <span className="text-[9px] text-muted-foreground">
+                                ({expense.currency} {expense.originalAmount})
+                              </span>
+                            )}
                             <span className="text-[10px] text-muted-foreground">
                               {formatSafeDate(expense.date, "MMM dd, hh:mm a")}
                             </span>
@@ -399,7 +450,7 @@ function ExpensesContent() {
                                 <Edit2 className="h-3.5 w-3.5" /> Edit
                               </DropdownMenuItem>
                               <DropdownMenuItem
-                                onClick={() => handleDelete(expense.id)}
+                                onClick={() => handleDelete(expense)}
                                 className="flex items-center gap-2 text-destructive cursor-pointer hover:bg-destructive/10 text-sm"
                               >
                                 <Trash2 className="h-3.5 w-3.5" /> Delete
@@ -411,6 +462,18 @@ function ExpensesContent() {
                     ))}
                   </AnimatePresence>
                 </div>
+                {filteredExpenses.length > visibleCount && (
+                  <div className="p-3 border-t border-border/60 flex justify-center">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setVisibleCount((c) => c + 20)}
+                      className="text-xs text-primary"
+                    >
+                      Load more ({filteredExpenses.length - visibleCount} remaining)
+                    </Button>
+                  </div>
+                )}
               </CardContent>
             </Card>
           )}
@@ -426,12 +489,25 @@ function ExpensesContent() {
           selectedExpense
             ? {
                 amount: selectedExpense.amount,
+                originalAmount: selectedExpense.originalAmount,
+                currency: selectedExpense.currency,
                 category: selectedExpense.category,
                 date: toSafeDate(selectedExpense.date),
                 notes: selectedExpense.notes,
+                walletId: selectedExpense.walletId,
+                isRecurring: selectedExpense.isRecurring,
+                recurrenceFrequency: selectedExpense.recurrenceFrequency,
+                merchantName: selectedExpense.merchantName,
+                attachment: selectedExpense.attachment,
               }
             : undefined
         }
+      />
+
+      <ReceiptScannerDialog
+        open={scannerOpen}
+        onOpenChange={setScannerOpen}
+        existingExpenses={expenses}
       />
     </>
   );

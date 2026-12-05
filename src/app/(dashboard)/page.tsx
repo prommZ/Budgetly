@@ -24,8 +24,37 @@ import {
   calculateIncomeBreakdown,
   calculatePeriodFinancialSummary,
 } from "@/lib/financial-calculations";
+import {
+  calculateFinancialHealthScore,
+  normalizeMonthlyBillCost,
+  normalizeMonthlySubscriptionCost,
+} from "@/lib/health-score";
+import { calculateNetWorthBreakdown } from "@/lib/net-worth";
+import { DEFAULT_ESSENTIAL_CATEGORIES } from "@/lib/constants";
 import { useCurrentISTMonth } from "@/hooks/use-current-month";
-import { Expense, Income, Budget, Debt, Lend, Asset, GullakGoal, Transaction } from "@/types";
+import {
+  Asset,
+  BillReminder,
+  Budget,
+  Debt,
+  FinancialSnapshot,
+  GullakGoal,
+  Income,
+  Lend,
+  ManualNetWorthItem,
+  SavingsGoal,
+  Subscription,
+  Transaction,
+  Wallet as WalletAccount,
+  Expense,
+} from "@/types";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { PageHeader } from "@/components/shared/page-header";
 import { CardSkeleton, ListSkeleton } from "@/components/shared/loading-skeleton";
 import { ExpenseForm } from "@/components/expenses/expense-form";
@@ -94,6 +123,13 @@ function DashboardContent() {
   const [assets, setAssets] = useState<Asset[]>([]);
   const [gullakConfig, setGullakConfig] = useState<GullakGoal | null>(null);
   const [lifetimeCash, setLifetimeCash] = useState<number | null>(null);
+  const [wallets, setWallets] = useState<WalletAccount[]>([]);
+  const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
+  const [bills, setBills] = useState<BillReminder[]>([]);
+  const [goals, setGoals] = useState<SavingsGoal[]>([]);
+  const [manualNetWorthItems, setManualNetWorthItems] = useState<ManualNetWorthItem[]>([]);
+  const [snapshots, setSnapshots] = useState<FinancialSnapshot[]>([]);
+  const [healthModalOpen, setHealthModalOpen] = useState(false);
 
   // Dialog Modals States
   const [expenseFormOpen, setExpenseFormOpen] = useState(false);
@@ -168,6 +204,25 @@ function DashboardContent() {
       }
     );
 
+    const unsubWallets = onSnapshotListener(user.uid, "wallets", (d) =>
+      setWallets(d as WalletAccount[])
+    );
+    const unsubSubs = onSnapshotListener(user.uid, "subscriptions", (d) =>
+      setSubscriptions(d as Subscription[])
+    );
+    const unsubBills = onSnapshotListener(user.uid, "bills", (d) =>
+      setBills(d as BillReminder[])
+    );
+    const unsubGoals = onSnapshotListener(user.uid, "savings_goals", (d) =>
+      setGoals(d as SavingsGoal[])
+    );
+    const unsubManualNW = onSnapshotListener(user.uid, "net_worth_items", (d) =>
+      setManualNetWorthItems(d as ManualNetWorthItem[])
+    );
+    const unsubSnapshots = onSnapshotListener(user.uid, "financial_snapshots", (d) =>
+      setSnapshots(d as FinancialSnapshot[])
+    );
+
     const timer = setTimeout(() => setLoading(false), 800);
 
     return () => {
@@ -178,6 +233,12 @@ function DashboardContent() {
       unsubLends();
       unsubAssets();
       unsubGullak();
+      unsubWallets();
+      unsubSubs();
+      unsubBills();
+      unsubGoals();
+      unsubManualNW();
+      unsubSnapshots();
       clearTimeout(timer);
     };
   }, [user, sixMonthBounds, currentMonth.monthKey]);
@@ -316,28 +377,99 @@ function DashboardContent() {
   );
   const liquidCashSavings = lifetimeCash ?? sixMonthCashFallback;
 
-  // Net Worth = Lifetime Cash + Investments (Portfolio) + Gullak + Receivables (Lending) - Payables (Debts)
-  const netWorth =
-    liquidCashSavings + portfolioValue + gullakBalance + outstandingLend - outstandingDebt;
+  const netWorthBreakdown = useMemo(
+    () =>
+      calculateNetWorthBreakdown({
+        wallets,
+        lifetimeCashFallback: liquidCashSavings,
+        gullakBalance,
+        goals,
+        assets,
+        debts,
+        lends,
+        manualItems: manualNetWorthItems,
+      }),
+    [wallets, liquidCashSavings, gullakBalance, goals, assets, debts, lends, manualNetWorthItems]
+  );
 
-  // Financial ratios & Health score (anchored to current month cashflow + active balance sheet)
+  const netWorth = netWorthBreakdown.netWorth;
+
   const savingsRate = monthlySummary.savingsRate;
   const debtToIncome =
     monthlySummary.totalIncome > 0
       ? (outstandingDebt / (monthlySummary.totalIncome * 12)) * 100
       : 0;
 
-  const monthlyBurnBasis = monthlySummary.totalExpenses > 0 ? monthlySummary.totalExpenses : 1;
-  const emergencyFundMonths =
-    monthlySummary.totalExpenses > 0 ? gullakBalance / monthlyBurnBasis : gullakBalance > 0 ? 6 : 0;
-
-  const savingsScore = Math.min(35, Math.max(0, (savingsRate / 30) * 35));
-  const debtScore = Math.max(0, 35 - (debtToIncome / 50) * 35);
-  const emergencyScore = Math.min(30, (emergencyFundMonths / 6) * 30);
-  const healthScore = Math.min(
-    100,
-    Math.max(0, Math.round(savingsScore + debtScore + emergencyScore))
+  const essentialCategories = profile?.preferences?.essentialCategories || DEFAULT_ESSENTIAL_CATEGORIES;
+  const essentialMonthlyBurn = useMemo(
+    () =>
+      currentMonthExpenses
+        .filter((e) => essentialCategories.includes(e.category))
+        .reduce((s, e) => s + (Number(e.amount) || 0), 0),
+    [currentMonthExpenses, essentialCategories]
   );
+
+  const emergencyGoalReserve = useMemo(
+    () =>
+      goals
+        .filter((g) => g.isEmergencyFund && !g.walletId)
+        .reduce((s, g) => s + (Number(g.currentSavedAmount) || 0), 0),
+    [goals]
+  );
+
+  const safetyNetTotal = gullakBalance + emergencyGoalReserve;
+  const monthlyBurnBasis =
+    essentialMonthlyBurn > 0
+      ? essentialMonthlyBurn
+      : monthlySummary.totalExpenses > 0
+      ? monthlySummary.totalExpenses
+      : 1;
+  const emergencyFundMonths =
+    essentialMonthlyBurn > 0 || monthlySummary.totalExpenses > 0
+      ? safetyNetTotal / monthlyBurnBasis
+      : safetyNetTotal > 0
+      ? 6
+      : 0;
+
+  const previousSnapshotScore = useMemo(() => {
+    const prior = snapshots
+      .filter((s) => s.month < currentMonth.monthKey && typeof s.healthScore === "number")
+      .sort((a, b) => a.month.localeCompare(b.month));
+    return prior.length > 0 ? prior[prior.length - 1].healthScore ?? null : null;
+  }, [snapshots, currentMonth.monthKey]);
+
+  const healthReport = useMemo(() => {
+    const budgetMap = new Map<string, number>();
+    for (const row of monthlyBudgetDetail.rows) {
+      budgetMap.set(row.category, row.spent);
+    }
+    return calculateFinancialHealthScore({
+      monthlyIncome: monthlySummary.totalIncome,
+      monthlyExpenses: monthlySummary.totalExpenses,
+      outstandingDebt,
+      liquidSafetyNet: safetyNetTotal,
+      essentialMonthlyBurn,
+      budgets: currentMonthBudgets,
+      budgetUtilizedByCategory: budgetMap,
+      monthlySubscriptionsCost: normalizeMonthlySubscriptionCost(subscriptions),
+      monthlyBillsDueAmount: normalizeMonthlyBillCost(bills),
+      goals,
+      previousScore: previousSnapshotScore,
+    });
+  }, [
+    monthlySummary,
+    monthlyBudgetDetail.rows,
+    outstandingDebt,
+    safetyNetTotal,
+    essentialMonthlyBurn,
+    currentMonthBudgets,
+    subscriptions,
+    bills,
+    goals,
+    previousSnapshotScore,
+  ]);
+
+  const healthScore = healthReport.totalScore;
 
   // Generate automated Smart Insights
   const getInsights = () => {
@@ -1165,7 +1297,7 @@ function DashboardContent() {
                     <HeartPulse className="h-4 w-4 text-primary" />
                   </div>
                   <CardDescription className="text-xs">
-                    Based on {currentMonth.label} savings & active debt ratios.
+                    6-factor deterministic wellness metric for {currentMonth.label}.
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
@@ -1174,53 +1306,57 @@ function DashboardContent() {
                       {healthScore}/100
                     </div>
                     <span className="text-[10px] font-bold text-muted-foreground uppercase mt-1">
-                      {healthScore >= 80
-                        ? "🏆 Excellent"
-                        : healthScore >= 60
-                        ? "👍 Good"
-                        : "⚠️ Needs Improvement"}
+                      {healthReport.grade}
+                      {healthReport.scoreDelta !== null && (
+                        <span className="ml-1.5 text-foreground">
+                          ({healthReport.scoreDelta >= 0 ? "+" : ""}
+                          {healthReport.scoreDelta} vs prev)
+                        </span>
+                      )}
                     </span>
                   </div>
 
-                  <div className="space-y-2.5 pt-2 border-t border-border/50 text-[10px]">
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-muted-foreground">
-                        <span>Savings Rate (Target &gt; 20%)</span>
-                        <span className="font-bold text-foreground">{savingsRate.toFixed(0)}%</span>
-                      </div>
-                      <Progress
-                        value={Math.min(100, Math.max(0, (savingsRate / 30) * 100))}
-                        className="h-1 bg-background"
-                        indicatorClassName="bg-primary"
-                      />
+                  {healthReport.hasInsufficientData && (
+                    <div className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-[10px] text-amber-500">
+                      Limited data for {currentMonth.label}; add income & budgets for higher accuracy.
                     </div>
+                  )}
 
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-muted-foreground">
-                        <span>Liabilities-to-Income (Target &lt; 30%)</span>
-                        <span className="font-bold text-foreground">{debtToIncome.toFixed(0)}%</span>
+                  <div className="space-y-2 pt-2 border-t border-border/50 text-[10px]">
+                    {healthReport.factors.slice(0, 4).map((f) => (
+                      <div key={f.key} className="space-y-1">
+                        <div className="flex justify-between text-muted-foreground">
+                          <span>{f.label} ({f.weightLabel})</span>
+                          <span className="font-bold text-foreground">
+                            {f.score}/{f.maxScore}
+                          </span>
+                        </div>
+                        <Progress
+                          value={(f.score / f.maxScore) * 100}
+                          className="h-1 bg-background"
+                          indicatorClassName={
+                            f.status === "strong"
+                              ? "bg-emerald-500"
+                              : f.status === "moderate"
+                              ? "bg-amber-500"
+                              : "bg-primary"
+                          }
+                        />
                       </div>
-                      <Progress
-                        value={Math.max(0, 100 - (debtToIncome / 50) * 100)}
-                        className="h-1 bg-background"
-                        indicatorClassName="bg-cyan-500"
-                      />
-                    </div>
-
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-muted-foreground">
-                        <span>Emergency Fund (Target &gt; 3 Mo)</span>
-                        <span className="font-bold text-foreground">
-                          {emergencyFundMonths.toFixed(1)} Months
-                        </span>
-                      </div>
-                      <Progress
-                        value={Math.min(100, (emergencyFundMonths / 6) * 100)}
-                        className="h-1 bg-background"
-                        indicatorClassName="bg-emerald-500"
-                      />
-                    </div>
+                    ))}
                   </div>
+
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setHealthModalOpen(true)}
+                    className="w-full rounded-xl text-xs h-8"
+                  >
+                    View 6-Factor Breakdown & Tips
+                  </Button>
+                  <p className="text-[9px] text-muted-foreground leading-tight">
+                    Informational wellness score only — not a formal credit score.
+                  </p>
                 </CardContent>
               </Card>
 
@@ -1303,6 +1439,45 @@ function DashboardContent() {
       {/* Metric Add Dialog Forms */}
       <ExpenseForm open={expenseFormOpen} onOpenChange={setExpenseFormOpen} />
       <IncomeForm open={incomeFormOpen} onOpenChange={setIncomeFormOpen} />
+
+      {/* Transparent Financial Health Score Breakdown Modal */}
+      <Dialog open={healthModalOpen} onOpenChange={setHealthModalOpen}>
+        <DialogContent className="sm:max-w-[560px] max-h-[85vh] overflow-y-auto premium-dropdown border-border">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <HeartPulse className="h-5 w-5 text-primary" />
+              Financial Health Score — {healthReport.totalScore}/100 ({healthReport.grade})
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              {healthReport.disclaimer}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-2">
+            {healthReport.insufficientDataWarnings.length > 0 && (
+              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-500 space-y-1">
+                {healthReport.insufficientDataWarnings.map((w, i) => (
+                  <p key={i}>• {w}</p>
+                ))}
+              </div>
+            )}
+            {healthReport.factors.map((f) => (
+              <div key={f.key} className="p-3 rounded-xl border border-border bg-card/50 space-y-1.5">
+                <div className="flex items-center justify-between text-xs font-bold">
+                  <span>
+                    {f.label} <span className="text-muted-foreground font-normal">({f.weightLabel})</span>
+                  </span>
+                  <span className="text-primary">
+                    {f.score} / {f.maxScore} • {f.metricText}
+                  </span>
+                </div>
+                <Progress value={(f.score / f.maxScore) * 100} className="h-1.5" />
+                <p className="text-[11px] text-muted-foreground">{f.explanation}</p>
+                <p className="text-[11px] text-emerald-500 font-medium">Tip: {f.suggestion}</p>
+              </div>
+            ))}
+          </div>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

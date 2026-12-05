@@ -11,6 +11,7 @@ import { PageHeader } from "@/components/shared/page-header";
 import { EmptyState } from "@/components/shared/empty-state";
 import { ListSkeleton } from "@/components/shared/loading-skeleton";
 import { AssetForm } from "@/components/portfolio/asset-form";
+import { NetWorthTracker } from "@/components/portfolio/net-worth-tracker";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -508,6 +509,8 @@ function PortfolioContent() {
           </div>
         </div>
       )}
+
+      {!loading && <NetWorthTracker assets={assets} />}
 
       {/* Asset Addition Form Dialog */}
       <AssetForm

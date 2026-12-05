@@ -1,11 +1,12 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useUIStore } from "@/stores/ui-store";
 import { useNetworkStore } from "@/stores/network-store";
 import { signOut } from "@/lib/firebase/auth";
-import { NAV_ITEMS, APP_NAME } from "@/lib/constants";
+import { NAV_GROUPS, APP_NAME } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
@@ -23,9 +24,22 @@ import {
   LogOut,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   Briefcase,
   PiggyBank,
   AlertTriangle,
+  Wallet,
+  Repeat,
+  Receipt,
+  Flag,
+  ShieldCheck,
+  Users,
+  Bot,
+  LineChart,
+  Sliders,
+  Upload,
+  Sparkles,
+  Trophy,
 } from "lucide-react";
 import { motion } from "framer-motion";
 import { toast } from "sonner";
@@ -44,12 +58,29 @@ const iconMap: Record<string, any> = {
   Settings,
   Briefcase,
   PiggyBank,
+  Wallet,
+  Repeat,
+  Receipt,
+  Flag,
+  ShieldCheck,
+  Users,
+  Bot,
+  LineChart,
+  Sliders,
+  Upload,
+  Sparkles,
+  Trophy,
 };
 
 export function Sidebar() {
   const pathname = usePathname();
   const { sidebarCollapsed, toggleSidebarCollapsed } = useUIStore();
   const { isOnline, pendingSyncCount, lastSyncTime } = useNetworkStore();
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+
+  const toggleGroup = (groupId: string) => {
+    setCollapsedGroups((prev) => ({ ...prev, [groupId]: !prev[groupId] }));
+  };
 
   const handleSignOut = async () => {
     try {
@@ -68,7 +99,7 @@ export function Sidebar() {
       )}
     >
       {/* Sidebar Header */}
-      <div className="flex h-16 items-center justify-between px-4 border-b border-border">
+      <div className="flex h-16 items-center justify-between px-4 border-b border-border shrink-0">
         {!sidebarCollapsed && (
           <motion.div
             initial={{ opacity: 0, x: -10 }}
@@ -103,55 +134,73 @@ export function Sidebar() {
         </Button>
       </div>
 
-      {/* Navigation list */}
-      <nav className="flex-1 space-y-1 p-3 overflow-y-auto no-scrollbar">
-        {NAV_ITEMS.map((item) => {
-          const IconComponent = iconMap[item.icon];
-          const isActive = pathname === item.href;
+      {/* Grouped Navigation list */}
+      <nav className="flex-1 space-y-3 p-3 overflow-y-auto no-scrollbar">
+        {NAV_GROUPS.map((group) => {
+          const isGroupActive = group.items.some((i) => pathname === i.href);
+          const isGroupCollapsed = !sidebarCollapsed && collapsedGroups[group.id] && !isGroupActive;
 
           return (
-            <Link
-              key={item.href}
-              href={item.href}
-              className={cn(
-                "flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all group relative",
-                isActive
-                  ? "bg-primary text-primary-foreground shadow-[0_4px_12px_rgba(255,91,138,0.15)]"
-                  : "text-muted-foreground hover:bg-secondary hover:text-foreground"
-              )}
-            >
-              {IconComponent && (
-                <IconComponent
-                  className={cn(
-                    "h-4 w-4 min-w-[16px] transition-transform duration-300 group-hover:scale-110",
-                    isActive ? "text-primary-foreground" : "text-muted-foreground"
-                  )}
-                />
-              )}
+            <div key={group.id} className="space-y-1">
               {!sidebarCollapsed && (
-                <motion.span
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
-                  className="truncate"
+                <button
+                  type="button"
+                  onClick={() => toggleGroup(group.id)}
+                  className="w-full flex items-center justify-between px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground/80 hover:text-foreground transition-colors select-none"
                 >
-                  {item.label}
-                </motion.span>
+                  <span>{group.label}</span>
+                  <ChevronDown
+                    className={cn(
+                      "h-3 w-3 transition-transform duration-200",
+                      isGroupCollapsed && "-rotate-90"
+                    )}
+                  />
+                </button>
               )}
-              {/* Collapsed Tooltip */}
-              {sidebarCollapsed && (
-                <div className="absolute left-16 scale-0 group-hover:scale-100 rounded-lg bg-popover border border-border px-2.5 py-1.5 text-xs font-semibold text-popover-foreground shadow-md transition-all origin-left z-50">
-                  {item.label}
-                </div>
-              )}
-            </Link>
+
+              {!isGroupCollapsed &&
+                group.items.map((item) => {
+                  const IconComponent = iconMap[item.icon];
+                  const isActive = pathname === item.href;
+
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      className={cn(
+                        "flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-medium transition-all group relative",
+                        isActive
+                          ? "bg-primary text-primary-foreground shadow-[0_4px_12px_rgba(255,91,138,0.15)]"
+                          : "text-muted-foreground hover:bg-secondary hover:text-foreground"
+                      )}
+                    >
+                      {IconComponent && (
+                        <IconComponent
+                          className={cn(
+                            "h-4 w-4 min-w-[16px] transition-transform duration-300 group-hover:scale-110",
+                            isActive ? "text-primary-foreground" : "text-muted-foreground"
+                          )}
+                        />
+                      )}
+                      {!sidebarCollapsed && (
+                        <span className="truncate text-[13px]">{item.label}</span>
+                      )}
+                      {/* Collapsed Tooltip */}
+                      {sidebarCollapsed && (
+                        <div className="absolute left-16 scale-0 group-hover:scale-100 rounded-lg bg-popover border border-border px-2.5 py-1.5 text-xs font-semibold text-popover-foreground shadow-md transition-all origin-left z-50 whitespace-nowrap">
+                          {item.label}
+                        </div>
+                      )}
+                    </Link>
+                  );
+                })}
+            </div>
           );
         })}
       </nav>
 
       {/* Sidebar Footer */}
-      <div className="p-3 border-t border-border space-y-2">
-        {/* Offline Summary Info (only when expanded) */}
+      <div className="p-3 border-t border-border space-y-2 shrink-0">
         {!sidebarCollapsed && (
           <div className="px-2 py-1.5 rounded-xl bg-secondary/30 text-[10px] text-muted-foreground flex flex-col gap-1 select-none border border-border/40">
             <div className="flex items-center justify-between">
@@ -193,11 +242,6 @@ export function Sidebar() {
         >
           <LogOut className="h-4 w-4 min-w-[16px]" />
           {!sidebarCollapsed && <span>Logout</span>}
-          {sidebarCollapsed && (
-            <div className="absolute left-16 scale-0 group-hover:scale-100 rounded-lg bg-popover border border-border px-2.5 py-1.5 text-xs font-semibold text-destructive shadow-md transition-all origin-left z-50">
-              Logout
-            </div>
-          )}
         </Button>
       </div>
     </aside>

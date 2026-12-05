@@ -272,6 +272,15 @@ export function TopBar() {
               <DropdownMenuItem onClick={() => router.push("/expenses?action=add")} className="flex items-center gap-2 cursor-pointer text-xs font-semibold">
                 <TrendingDown className="h-3.5 w-3.5 text-primary" /> Add Expense
               </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => router.push("/expenses?action=scan")} className="flex items-center gap-2 cursor-pointer text-xs font-semibold">
+                <Sparkles className="h-3.5 w-3.5 text-pink-500" /> Scan Receipt (OCR)
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => router.push("/wallets")} className="flex items-center gap-2 cursor-pointer text-xs font-semibold">
+                <ArrowRightLeft className="h-3.5 w-3.5 text-sky-500" /> Wallet Transfer
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => router.push("/ai-assistant")} className="flex items-center gap-2 cursor-pointer text-xs font-semibold">
+                <Sparkles className="h-3.5 w-3.5 text-violet-500" /> Ask Budgetly AI
+              </DropdownMenuItem>
             </DropdownMenuGroup>
             
             <DropdownMenuSeparator />

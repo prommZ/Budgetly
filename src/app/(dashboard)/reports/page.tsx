@@ -10,6 +10,8 @@ import {
   formatSafeDate,
   getISTDayRangeBounds,
   getISTLastNMonthsBounds,
+  getISTMonthBounds,
+  getISTMonthKeysInRange,
   getISTPreviousMonthBounds,
   ISTPeriodBounds,
   isWithinISTBounds,
@@ -21,9 +23,21 @@ import {
   calculateIncomeBreakdown,
   calculatePeriodFinancialSummary,
 } from "@/lib/financial-calculations";
+import { normalizeMonthlySubscriptionCost } from "@/lib/health-score";
 import { useCurrentISTMonth } from "@/hooks/use-current-month";
 import { exportCSV, exportExcel, exportPDF, ReportExportPayload } from "@/lib/report-generator";
-import { Budget, Expense, Income } from "@/types";
+import {
+  Asset,
+  Budget,
+  Debt,
+  Expense,
+  FinancialSnapshot,
+  GoalContribution,
+  Income,
+  Lend,
+  Subscription,
+  Wallet as WalletAccount,
+} from "@/types";
 import { PageHeader } from "@/components/shared/page-header";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -67,7 +81,14 @@ import {
 } from "recharts";
 import { toast } from "sonner";
 
-type PresetType = "this-month" | "last-month" | "last-3-months" | "last-4-months" | "custom";
+type PresetType =
+  | "this-month"
+  | "last-month"
+  | "last-3-months"
+  | "last-4-months"
+  | "current-year"
+  | "previous-year"
+  | "custom";
 
 export default function ReportsPage() {
   const { user, profile } = useAuthStore();
@@ -85,6 +106,13 @@ export default function ReportsPage() {
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [incomes, setIncomes] = useState<Income[]>([]);
   const [budgets, setBudgets] = useState<Budget[]>([]);
+  const [wallets, setWallets] = useState<WalletAccount[]>([]);
+  const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
+  const [goalContributions, setGoalContributions] = useState<GoalContribution[]>([]);
+  const [debts, setDebts] = useState<Debt[]>([]);
+  const [lends, setLends] = useState<Lend[]>([]);
+  const [assets, setAssets] = useState<Asset[]>([]);
+  const [snapshots, setSnapshots] = useState<FinancialSnapshot[]>([]);
   const [loadedPeriodKey, setLoadedPeriodKey] = useState<string | null>(null);
   const [mounted, setMounted] = useState<boolean>(false);
   const [budgetMonthFilter, setBudgetMonthFilter] = useState<string>("all");
@@ -112,6 +140,20 @@ export default function ReportsPage() {
     }
     if (preset === "last-4-months") {
       return getISTLastNMonthsBounds(4, currentMonth.start);
+    }
+    if (preset === "current-year" || preset === "previous-year") {
+      const targetYear =
+        preset === "current-year" ? currentMonth.year : currentMonth.year - 1;
+      const jan = getISTMonthBounds(targetYear, 1);
+      const dec = getISTMonthBounds(targetYear, 12);
+      return {
+        start: jan.start,
+        endExclusive: dec.endExclusive,
+        startTimestamp: jan.startTimestamp,
+        endTimestamp: dec.endTimestamp,
+        monthKeys: getISTMonthKeysInRange(jan.start, dec.endExclusive),
+        label: `Year ${targetYear}`,
+      };
     }
     if (preset === "custom" && appliedCustomBounds) {
       return appliedCustomBounds;
@@ -205,6 +247,21 @@ export default function ReportsPage() {
       if (unsubBudgets) unsubBudgets();
     };
   }, [user, activePeriod, activePeriodKey]);
+
+  // Load wealth & obligation archive context once per user
+  useEffect(() => {
+    if (!user) return;
+    const unsubs = [
+      onSnapshotListener(user.uid, "wallets", (d) => setWallets(d as WalletAccount[])),
+      onSnapshotListener(user.uid, "subscriptions", (d) => setSubscriptions(d as Subscription[])),
+      onSnapshotListener(user.uid, "goal_contributions", (d) => setGoalContributions(d as GoalContribution[])),
+      onSnapshotListener(user.uid, "debts", (d) => setDebts(d as Debt[])),
+      onSnapshotListener(user.uid, "lends", (d) => setLends(d as Lend[])),
+      onSnapshotListener(user.uid, "assets", (d) => setAssets(d as Asset[])),
+      onSnapshotListener(user.uid, "financial_snapshots", (d) => setSnapshots(d as FinancialSnapshot[])),
+    ];
+    return () => unsubs.forEach((u) => u());
+  }, [user]);
 
   const handleApplyCustomRange = () => {
     if (!customStartInput || !customEndInput) {
@@ -385,6 +442,8 @@ export default function ReportsPage() {
                   { id: "last-month", label: "Last Month" },
                   { id: "last-3-months", label: "Last 3 Months" },
                   { id: "last-4-months", label: "Last 4 Months" },
+                  { id: "current-year", label: "Current Year" },
+                  { id: "previous-year", label: "Previous Year" },
                   { id: "custom", label: "Custom Date Range" },
                 ] as const
               ).map((item) => (
@@ -784,6 +843,123 @@ export default function ReportsPage() {
                 </CardContent>
               </Card>
             )}
+
+            {/* Extended Financial Archive Summary (Wallets, Subscriptions, Goals, Debts, Lending, Investments, Net Worth) */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="p-4 rounded-2xl border border-border bg-card/30 space-y-2 text-xs">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                  Wallets & Portfolio Snapshot
+                </p>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Active Wallets ({wallets.filter((w) => !w.isArchived).length})</span>
+                  <span className="font-bold">
+                    {formatCurrency(
+                      wallets
+                        .filter((w) => !w.isArchived && w.type !== "credit_card")
+                        .reduce((s, w) => s + (Number(w.currentBalance) || 0), 0)
+                    )}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Investment Portfolio ({assets.length})</span>
+                  <span className="font-bold text-cyan-500">
+                    {formatCurrency(assets.reduce((s, a) => s + (Number(a.currentValue) || 0), 0))}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Latest Net Worth Snapshot</span>
+                  <span className="font-bold text-emerald-500">
+                    {snapshots.length > 0
+                      ? formatCurrency(
+                          [...snapshots].sort((a, b) => b.month.localeCompare(a.month))[0].netWorth
+                        )
+                      : "No snapshot saved"}
+                  </span>
+                </div>
+              </div>
+
+              <div className="p-4 rounded-2xl border border-border bg-card/30 space-y-2 text-xs">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                  Subscriptions & Goal Contributions
+                </p>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Monthly Subscription Run-Rate</span>
+                  <span className="font-bold text-primary">
+                    {formatCurrency(normalizeMonthlySubscriptionCost(subscriptions))}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Goal Deposits in Period</span>
+                  <span className="font-bold text-emerald-500">
+                    {formatCurrency(
+                      goalContributions
+                        .filter(
+                          (gc) =>
+                            gc.type === "deposit" &&
+                            !gc.isReversed &&
+                            isWithinISTBounds(gc.date, activePeriod.start, activePeriod.endExclusive)
+                        )
+                        .reduce((s, gc) => s + (Number(gc.amount) || 0), 0)
+                    )}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Goal Withdrawals in Period</span>
+                  <span className="font-bold">
+                    {formatCurrency(
+                      goalContributions
+                        .filter(
+                          (gc) =>
+                            gc.type === "withdrawal" &&
+                            !gc.isReversed &&
+                            isWithinISTBounds(gc.date, activePeriod.start, activePeriod.endExclusive)
+                        )
+                        .reduce((s, gc) => s + (Number(gc.amount) || 0), 0)
+                    )}
+                  </span>
+                </div>
+              </div>
+
+              <div className="p-4 rounded-2xl border border-border bg-card/30 space-y-2 text-xs">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                  Debt & Lending Repayments in Period
+                </p>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Debt Repayments Made</span>
+                  <span className="font-bold text-primary">
+                    {formatCurrency(
+                      debts.reduce(
+                        (sum, d) =>
+                          sum +
+                          (d.repayments || [])
+                            .filter((r) =>
+                              isWithinISTBounds(r.date, activePeriod.start, activePeriod.endExclusive)
+                            )
+                            .reduce((rs, r) => rs + (Number(r.amount) || 0), 0),
+                        0
+                      )
+                    )}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Lending Collections Received</span>
+                  <span className="font-bold text-emerald-500">
+                    {formatCurrency(
+                      lends.reduce(
+                        (sum, l) =>
+                          sum +
+                          (l.repayments || [])
+                            .filter((r) =>
+                              isWithinISTBounds(r.date, activePeriod.start, activePeriod.endExclusive)
+                            )
+                            .reduce((rs, r) => rs + (Number(r.amount) || 0), 0),
+                        0
+                      )
+                    )}
+                  </span>
+                </div>
+              </div>
+            </div>
 
             {/* Detailed Transaction History */}
             <div className="space-y-3">

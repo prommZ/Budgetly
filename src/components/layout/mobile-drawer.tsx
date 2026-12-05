@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useUIStore } from "@/stores/ui-store";
 import { signOut } from "@/lib/firebase/auth";
-import { NAV_ITEMS, APP_NAME } from "@/lib/constants";
+import { NAV_GROUPS, APP_NAME } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
@@ -23,6 +23,18 @@ import {
   LogOut,
   Briefcase,
   PiggyBank,
+  Wallet,
+  Repeat,
+  Receipt,
+  Flag,
+  ShieldCheck,
+  Users,
+  Bot,
+  LineChart,
+  Sliders,
+  Upload,
+  Sparkles,
+  Trophy,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -40,6 +52,18 @@ const iconMap: Record<string, any> = {
   Settings,
   Briefcase,
   PiggyBank,
+  Wallet,
+  Repeat,
+  Receipt,
+  Flag,
+  ShieldCheck,
+  Users,
+  Bot,
+  LineChart,
+  Sliders,
+  Upload,
+  Sparkles,
+  Trophy,
 };
 
 export function MobileDrawer() {
@@ -59,7 +83,6 @@ export function MobileDrawer() {
   return (
     <Sheet open={sidebarOpen} onOpenChange={setSidebarOpen}>
       <SheetContent side="left" className="w-[280px] p-0 flex flex-col h-full bg-card border-r border-border">
-        {/* Drawer Header */}
         <SheetHeader className="h-16 px-6 flex items-center justify-between border-b border-border flex-row">
           <SheetTitle className="flex items-center gap-2">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-white font-bold select-none shadow-sm">
@@ -71,39 +94,44 @@ export function MobileDrawer() {
           </SheetTitle>
         </SheetHeader>
 
-        {/* Drawer Navigation Links */}
-        <nav className="flex-1 space-y-1 p-4 overflow-y-auto no-scrollbar">
-          {NAV_ITEMS.map((item) => {
-            const IconComponent = iconMap[item.icon];
-            const isActive = pathname === item.href;
+        <nav className="flex-1 space-y-4 p-4 overflow-y-auto no-scrollbar">
+          {NAV_GROUPS.map((group) => (
+            <div key={group.id} className="space-y-1">
+              <p className="px-3 text-[10px] font-bold uppercase tracking-wider text-muted-foreground/80">
+                {group.label}
+              </p>
+              {group.items.map((item) => {
+                const IconComponent = iconMap[item.icon];
+                const isActive = pathname === item.href;
 
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                onClick={() => setSidebarOpen(false)}
-                className={cn(
-                  "flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all group",
-                  isActive
-                    ? "bg-primary text-primary-foreground shadow-[0_4px_12px_rgba(255,91,138,0.15)]"
-                    : "text-muted-foreground hover:bg-secondary hover:text-foreground"
-                )}
-              >
-                {IconComponent && (
-                  <IconComponent
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    onClick={() => setSidebarOpen(false)}
                     className={cn(
-                      "h-[18px] w-[18px] transition-transform duration-300 group-hover:scale-110",
-                      isActive ? "text-primary-foreground" : "text-muted-foreground"
+                      "flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-medium transition-all group",
+                      isActive
+                        ? "bg-primary text-primary-foreground shadow-[0_4px_12px_rgba(255,91,138,0.15)]"
+                        : "text-muted-foreground hover:bg-secondary hover:text-foreground"
                     )}
-                  />
-                )}
-                <span>{item.label}</span>
-              </Link>
-            );
-          })}
+                  >
+                    {IconComponent && (
+                      <IconComponent
+                        className={cn(
+                          "h-[18px] w-[18px] transition-transform duration-300 group-hover:scale-110",
+                          isActive ? "text-primary-foreground" : "text-muted-foreground"
+                        )}
+                      />
+                    )}
+                    <span>{item.label}</span>
+                  </Link>
+                );
+              })}
+            </div>
+          ))}
         </nav>
 
-        {/* Drawer Footer */}
         <div className="p-4 border-t border-border">
           <Button
             variant="ghost"

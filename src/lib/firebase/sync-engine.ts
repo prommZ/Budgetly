@@ -21,13 +21,21 @@ export async function syncOfflineData(uid: string) {
   // 6. Gullak
   const priorityOrder: Record<string, number> = {
     profile: 1,
+    wallets: 1,
     expenses: 2,
     income: 2,
+    transfers: 2,
+    budgets: 3,
+    subscriptions: 3,
+    bills: 3,
+    savings_goals: 3,
+    goal_contributions: 4,
     debts: 3,
     lends: 4,
     assets: 5,
     gullak_config: 6,
     gullak_transactions: 6,
+    financial_snapshots: 7,
   };
 
   const sortedQueue = [...queue].sort((a, b) => {
