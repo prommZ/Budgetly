@@ -20,6 +20,7 @@ public class DebtsPage extends BasePage {
 
     public void openAddDialog() {
         click(ADD_BTN);
+        wait.waitForBodyContains("Interest");
     }
 
     public void exportCsv() {

@@ -18,9 +18,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // 1. Mount listener for Firebase Auth state changes (runs once)
   useEffect(() => {
     const unsubscribe = onAuthChange(async (firebaseUser) => {
-      setUser(firebaseUser);
-
       if (firebaseUser) {
+        setLoading(true);
+        setUser(firebaseUser);
         const isOffline = typeof navigator !== "undefined" && !navigator.onLine;
 
         if (isOffline) {
@@ -100,6 +100,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           }
         }
       } else {
+        setUser(null);
         setProfile(null);
         setProfileCompleted(false);
       }

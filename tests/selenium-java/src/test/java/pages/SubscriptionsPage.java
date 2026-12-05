@@ -20,6 +20,7 @@ public class SubscriptionsPage extends BasePage {
 
     public void openAddDialog() {
         click(ADD_BTN);
+        wait.waitForBodyContains("Billing");
     }
 
     public void exportCsv() {

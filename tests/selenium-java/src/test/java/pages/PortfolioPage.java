@@ -20,6 +20,7 @@ public class PortfolioPage extends BasePage {
 
     public void openAddDialog() {
         click(ADD_BTN);
+        wait.waitForBodyContains("Investment");
     }
 
     public void exportCsv() {

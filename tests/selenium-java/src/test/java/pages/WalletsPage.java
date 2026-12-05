@@ -21,10 +21,12 @@ public class WalletsPage extends BasePage {
 
     public void openAddDialog() {
         click(ADD_BTN);
+        wait.waitForBodyContains("Wallet");
     }
 
     public void openTransferDialog() {
         click(TRANSFER_BTN);
+        wait.waitForBodyContains("Transfer");
     }
 
     public void exportCsv() {

@@ -1,7 +1,0 @@
-#surefire_0
-#Sat Dec 05 17:49:26 IST 2026
-base.url=http\://127.0.0.1\:3099
-basedir=/home/prommz/Downloads/Personal Project/Budgetly/tests/selenium-java
-browser=
-headless=true
-localRepository=/home/prommz/.m2/repository

@@ -20,6 +20,7 @@ public class SavingsGullakPage extends BasePage {
 
     public void openSetupDialog() {
         click(SETUP_BTN);
+        wait.waitForBodyContains("Goal");
     }
 
     public void exportCsv() {

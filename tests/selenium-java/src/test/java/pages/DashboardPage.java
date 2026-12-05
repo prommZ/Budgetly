@@ -38,10 +38,12 @@ public class DashboardPage extends BasePage {
 
     public void openAddExpenseModal() {
         click(ADD_EXPENSE_BTN);
+        wait.waitForVisible(By.cssSelector("[data-testid='expense-submit']"));
     }
 
     public void openAddIncomeModal() {
         click(ADD_INCOME_BTN);
+        wait.waitForVisible(By.cssSelector("[data-testid='income-submit']"));
     }
 
     public void exportCsv() {

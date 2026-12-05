@@ -1,8 +1,8 @@
 package utilities;
 
 import org.junit.jupiter.api.extension.AfterAllCallback;
+import org.junit.jupiter.api.extension.AfterTestExecutionCallback;
 import org.junit.jupiter.api.extension.ExtensionContext;
-import org.junit.jupiter.api.extension.TestWatcher;
 import org.openqa.selenium.OutputType;
 import org.openqa.selenium.TakesScreenshot;
 import org.openqa.selenium.WebDriver;
@@ -18,10 +18,9 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Optional;
 import java.util.function.Supplier;
 
-public class ReportGeneratorListener implements TestWatcher, AfterAllCallback {
+public class ReportGeneratorListener implements AfterTestExecutionCallback, AfterAllCallback {
 
     public record TestRecord(String testClass, String testName, String status, String message, String screenshotPath) {}
 
@@ -33,48 +32,31 @@ public class ReportGeneratorListener implements TestWatcher, AfterAllCallback {
     }
 
     @Override
-    public void testSuccessful(ExtensionContext context) {
-        RECORDS.add(new TestRecord(
-                context.getTestClass().map(Class::getSimpleName).orElse("Unknown"),
-                context.getDisplayName(),
-                "PASSED",
-                "",
-                ""
-        ));
-    }
-
-    @Override
-    public void testFailed(ExtensionContext context, Throwable cause) {
-        String screenshotPath = captureFailureScreenshot(context);
-        RECORDS.add(new TestRecord(
-                context.getTestClass().map(Class::getSimpleName).orElse("Unknown"),
-                context.getDisplayName(),
-                "FAILED",
-                cause != null && cause.getMessage() != null ? cause.getMessage() : "Assertion/Execution failure",
-                screenshotPath
-        ));
-    }
-
-    @Override
-    public void testAborted(ExtensionContext context, Throwable cause) {
-        RECORDS.add(new TestRecord(
-                context.getTestClass().map(Class::getSimpleName).orElse("Unknown"),
-                context.getDisplayName(),
-                "ABORTED",
-                cause != null && cause.getMessage() != null ? cause.getMessage() : "",
-                ""
-        ));
-    }
-
-    @Override
-    public void testDisabled(ExtensionContext context, Optional<String> reason) {
-        RECORDS.add(new TestRecord(
-                context.getTestClass().map(Class::getSimpleName).orElse("Unknown"),
-                context.getDisplayName(),
-                "DISABLED",
-                reason.orElse(""),
-                ""
-        ));
+    public void afterTestExecution(ExtensionContext context) {
+        Throwable cause = context.getExecutionException().orElse(null);
+        String cls = context.getTestClass().map(Class::getSimpleName).orElse("Unknown");
+        if (cause != null) {
+            String screenshotPath = captureFailureScreenshot(context);
+            RECORDS.add(new TestRecord(
+                    cls,
+                    context.getDisplayName(),
+                    "FAILED",
+                    cause.getMessage() != null ? cause.getMessage() : cause.getClass().getSimpleName(),
+                    screenshotPath
+            ));
+        } else {
+            RECORDS.add(new TestRecord(
+                    cls,
+                    context.getDisplayName(),
+                    "PASSED",
+                    "",
+                    ""
+            ));
+        }
+        try {
+            writeHtmlReport();
+        } catch (IOException ignored) {
+        }
     }
 
     private String captureFailureScreenshot(ExtensionContext context) {
@@ -97,6 +79,10 @@ public class ReportGeneratorListener implements TestWatcher, AfterAllCallback {
 
     @Override
     public void afterAll(ExtensionContext context) throws IOException {
+        writeHtmlReport();
+    }
+
+    private void writeHtmlReport() throws IOException {
         Path reportDir = Paths.get(ConfigReader.get("report.dir"));
         Files.createDirectories(reportDir);
         long passed = RECORDS.stream().filter(r -> "PASSED".equals(r.status())).count();

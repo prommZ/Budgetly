@@ -20,6 +20,7 @@ public class SavingsGoalsPage extends BasePage {
 
     public void openAddDialog() {
         click(ADD_BTN);
+        wait.waitForBodyContains("Target Amount");
     }
 
     public void exportCsv() {
