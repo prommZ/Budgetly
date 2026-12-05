@@ -18,6 +18,7 @@ import { Expense, Income, Wallet, WalletTransfer, WalletType } from "@/types";
 import { PageHeader } from "@/components/shared/page-header";
 import { EmptyState } from "@/components/shared/empty-state";
 import { ListSkeleton } from "@/components/shared/loading-skeleton";
+import { ModuleExportButtons } from "@/components/shared/module-export-buttons";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -359,6 +360,29 @@ export default function WalletsPage() {
         description="Manage bank accounts, UPI wallets, cash, and credit cards. Transfers between wallets never distort income or expenses."
         action={
           <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+            <ModuleExportButtons
+              testIdPrefix="wallets"
+              buildTable={() => ({
+                title: "Wallets & Accounts Summary",
+                subtitle: "Balances and internal transfer records",
+                userName: profile?.fullName || user?.email || "Budgetly User",
+                summaryMetrics: [
+                  { label: "Total Liquid Balance", value: `${totalLiquidBalance}`, numericAmount: totalLiquidBalance },
+                  { label: "Credit Owed", value: `${totalCreditOwed}`, numericAmount: totalCreditOwed },
+                  { label: "Active Wallets", value: `${activeWallets.length}` },
+                ],
+                headers: ["Wallet", "Type", "Currency", "Opening", "Current Balance", "Status"],
+                rows: wallets.map((w) => [
+                  w.name,
+                  w.type,
+                  w.currency || "INR",
+                  w.startingBalance,
+                  w.currentBalance,
+                  w.isArchived ? "Archived" : "Active",
+                ]),
+                filenamePrefix: "budgetly_wallets",
+              })}
+            />
             {archivedWallets.length > 0 && (
               <Button
                 variant="outline"
@@ -372,11 +396,12 @@ export default function WalletsPage() {
             <Button
               variant="outline"
               onClick={handleOpenTransfer}
+              data-testid="wallets-transfer-btn"
               className="rounded-xl border-border bg-card hover:bg-accent"
             >
               <ArrowRightLeft className="mr-2 h-4 w-4 text-primary" /> Transfer
             </Button>
-            <Button onClick={openCreateWallet} className="rounded-xl bg-primary hover:bg-primary/95">
+            <Button onClick={openCreateWallet} data-testid="wallets-add-btn" className="rounded-xl bg-primary hover:bg-primary/95">
               <Plus className="mr-2 h-4 w-4" /> Add Wallet
             </Button>
           </div>

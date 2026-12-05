@@ -25,6 +25,7 @@ import { GoalContribution, GoalPriority, SavingsGoal, Wallet } from "@/types";
 import { PageHeader } from "@/components/shared/page-header";
 import { EmptyState } from "@/components/shared/empty-state";
 import { ListSkeleton } from "@/components/shared/loading-skeleton";
+import { ModuleExportButtons } from "@/components/shared/module-export-buttons";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -64,7 +65,7 @@ import { differenceInMonths } from "date-fns";
 import { toast } from "sonner";
 
 export default function SavingsGoalsPage() {
-  const { user } = useAuthStore();
+  const { user, profile } = useAuthStore();
   const currentMonth = useCurrentISTMonth();
   const [loading, setLoading] = useState(true);
   const [goals, setGoals] = useState<SavingsGoal[]>([]);
@@ -387,9 +388,34 @@ export default function SavingsGoalsPage() {
         title="Savings Goals"
         description="Plan and fund specific targets (Laptop, Emergency Fund, Bike, Vacation) without distorting income or expenses."
         action={
-          <Button onClick={openCreate} className="rounded-xl bg-primary hover:bg-primary/95">
-            <Plus className="mr-2 h-4 w-4" /> New Goal
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <ModuleExportButtons
+              testIdPrefix="goals"
+              buildTable={() => ({
+                title: "Savings Goals Report",
+                subtitle: "Targets, contributions, and completion progress",
+                userName: profile?.fullName || user?.email || "Budgetly User",
+                summaryMetrics: [
+                  { label: "Total Saved", value: `${totalSavedAcrossGoals}`, numericAmount: totalSavedAcrossGoals },
+                  { label: "Active Goals", value: `${goals.filter((g) => g.status === "active").length}` },
+                  { label: "Completed", value: `${goals.filter((g) => g.status === "completed").length}` },
+                ],
+                headers: ["Goal", "Target (INR)", "Saved (INR)", "Progress", "Target Date", "Status"],
+                rows: goals.map((g) => [
+                  g.name,
+                  g.targetAmount,
+                  g.currentSavedAmount,
+                  g.targetAmount > 0 ? `${Math.round((g.currentSavedAmount / g.targetAmount) * 100)}%` : "0%",
+                  formatSafeDate(g.targetDate, "yyyy-MM-dd"),
+                  g.status,
+                ]),
+                filenamePrefix: "budgetly_goals",
+              })}
+            />
+            <Button onClick={openCreate} data-testid="goals-add-btn" className="rounded-xl bg-primary hover:bg-primary/95">
+              <Plus className="mr-2 h-4 w-4" /> New Goal
+            </Button>
+          </div>
         }
       />
 

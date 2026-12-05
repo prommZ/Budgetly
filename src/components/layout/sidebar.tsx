@@ -167,6 +167,7 @@ export function Sidebar() {
                     <Link
                       key={item.href}
                       href={item.href}
+                      data-testid={`nav-${item.href === "/" ? "dashboard" : item.href.replace("/", "")}`}
                       className={cn(
                         "flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-medium transition-all group relative",
                         isActive
@@ -235,6 +236,7 @@ export function Sidebar() {
         <Button
           variant="ghost"
           onClick={handleSignOut}
+          data-testid="sidebar-logout"
           className={cn(
             "w-full flex items-center justify-start gap-3 rounded-xl text-destructive hover:bg-destructive/10 hover:text-destructive px-3 py-2.5",
             sidebarCollapsed && "justify-center px-0"

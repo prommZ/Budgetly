@@ -79,6 +79,7 @@ export default function LoginPage() {
             <Input
               id="email"
               type="email"
+              data-testid="login-email"
               placeholder="name@example.com"
               className="bg-background/50"
               disabled={loading}
@@ -101,6 +102,7 @@ export default function LoginPage() {
             <Input
               id="password"
               type="password"
+              data-testid="login-password"
               placeholder="••••••••"
               className="bg-background/50"
               disabled={loading}
@@ -112,7 +114,7 @@ export default function LoginPage() {
           </div>
         </CardContent>
         <CardFooter className="flex flex-col gap-4">
-          <Button type="submit" className="w-full" disabled={loading}>
+          <Button type="submit" data-testid="login-submit" className="w-full" disabled={loading}>
             {loading ? (
               <>
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />

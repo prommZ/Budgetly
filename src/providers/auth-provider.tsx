@@ -127,7 +127,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [user, profileCompleted, loading, pathname, router]);
 
-  if (loading) {
+  if (loading || (!user && !PUBLIC_ROUTES.includes(pathname))) {
     return (
       <div className="fixed inset-0 flex items-center justify-center bg-background">
         <div className="flex flex-col items-center gap-4">

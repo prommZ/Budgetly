@@ -248,13 +248,14 @@ export default function AIAssistantPage() {
               className="flex items-center gap-2 pt-3 border-t border-border"
             >
               <Input
+                data-testid="ai-chat-input"
                 placeholder="Ask a financial question (e.g., How much did I spend on food in the last 3 months?)"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 disabled={loading}
                 className="flex-1 rounded-xl bg-background/60"
               />
-              <Button type="submit" disabled={loading || !input.trim()} className="rounded-xl">
+              <Button type="submit" data-testid="ai-chat-submit" disabled={loading || !input.trim()} className="rounded-xl">
                 <Send className="h-4 w-4" />
               </Button>
             </form>

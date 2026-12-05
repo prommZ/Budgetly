@@ -11,6 +11,9 @@ import { PageHeader } from "@/components/shared/page-header";
 import { EmptyState } from "@/components/shared/empty-state";
 import { ListSkeleton } from "@/components/shared/loading-skeleton";
 import { LendForm } from "@/components/lending/lend-form";
+import { ModuleExportButtons } from "@/components/shared/module-export-buttons";
+import { computeLendDetails } from "@/lib/debt-lending-calculations";
+import { roundAmount } from "@/lib/money";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -53,7 +56,7 @@ import { format, differenceInDays, addDays, addWeeks, addMonths, addYears } from
 import { Timestamp } from "firebase/firestore";
 
 function LendingContent() {
-  const { user } = useAuthStore();
+  const { user, profile } = useAuthStore();
   const searchParams = useSearchParams();
   const action = searchParams.get("action");
 
@@ -163,8 +166,8 @@ function LendingContent() {
       const remainingInterest = Math.max(0, calculations.interest - interestPaid);
 
       // Split amount: pay remaining interest first, then principal
-      const interestPortion = Math.min(amountToReceive, remainingInterest);
-      const principalPortion = Math.max(0, amountToReceive - interestPortion);
+      const interestPortion = roundAmount(Math.min(amountToReceive, remainingInterest));
+      const principalPortion = roundAmount(Math.max(0, amountToReceive - interestPortion));
 
       const newRepayment: Repayment = {
         id: crypto.randomUUID(),
@@ -214,78 +217,8 @@ function LendingContent() {
     }
   };
 
-  // Unified calculations engine for a single lending document
-  const calculateLendDetails = (lend: Lend) => {
-    const P = lend.amount;
-    const R = lend.interestRate || 0;
-    const startDate = toSafeDate(lend.date);
-    const endDate = toSafeDate(lend.returnDate);
-    const repaymentsList = lend.repayments || [];
-
-    // T = duration in years
-    const durationInDays = startDate && endDate ? differenceInDays(endDate, startDate) : 0;
-    const T = Math.max(0.01, durationInDays / 365.25);
-
-    // Interest calculations
-    const interest =
-      lend.interestType === "none"
-        ? 0
-        : lend.interestType === "compound"
-        ? P * Math.pow(1 + R / 100, T) - P
-        : P * (R / 100) * T;
-
-    const totalReturn = P + interest;
-    const totalPaid = repaymentsList.reduce((sum, r) => sum + r.amount, 0);
-    const outstandingBalance = Math.max(0, totalReturn - totalPaid);
-
-    const paidInterest = repaymentsList.reduce((sum, r) => sum + r.interestPortion, 0);
-    const paidPrincipal = repaymentsList.reduce((sum, r) => sum + r.principalPortion, 0);
-
-    const remainingInterest = Math.max(0, interest - paidInterest);
-    const remainingPrincipal = Math.max(0, P - paidPrincipal);
-
-    const progressPercent = totalReturn > 0 ? Math.min(100, Math.round((totalPaid / totalReturn) * 100)) : 0;
-
-    // Repayments frequency cycle estimation
-    let cyclesPerYear = 12;
-    if (lend.repaymentFrequency === "daily") cyclesPerYear = 365;
-    else if (lend.repaymentFrequency === "weekly") cyclesPerYear = 52;
-    else if (lend.repaymentFrequency === "quarterly") cyclesPerYear = 4;
-    else if (lend.repaymentFrequency === "yearly") cyclesPerYear = 1;
-
-    const totalCycles = Math.max(1, Math.round(T * cyclesPerYear));
-    const emiAmount = totalReturn / totalCycles;
-    const paymentsRemaining = Math.max(0, Math.ceil(outstandingBalance / emiAmount));
-
-    // Next Payment Date estimate
-    let nextPaymentDate: Date | null = startDate;
-    if (repaymentsList.length > 0) {
-      const lastRepayDate = toSafeDate(repaymentsList[repaymentsList.length - 1].date);
-      if (lastRepayDate) nextPaymentDate = lastRepayDate;
-    }
-    if (nextPaymentDate) {
-      if (lend.repaymentFrequency === "daily") nextPaymentDate = addDays(nextPaymentDate, 1);
-      else if (lend.repaymentFrequency === "weekly") nextPaymentDate = addWeeks(nextPaymentDate, 1);
-      else if (lend.repaymentFrequency === "monthly") nextPaymentDate = addMonths(nextPaymentDate, 1);
-      else if (lend.repaymentFrequency === "quarterly") nextPaymentDate = addMonths(nextPaymentDate, 3);
-      else if (lend.repaymentFrequency === "yearly") nextPaymentDate = addYears(nextPaymentDate, 1);
-    }
-
-    return {
-      principal: P,
-      interest,
-      totalReturn,
-      totalPaid,
-      outstandingBalance,
-      remainingInterest,
-      remainingPrincipal,
-      progressPercent,
-      emiAmount,
-      paymentsRemaining,
-      nextPaymentDate,
-      durationInDays,
-    };
-  };
+  // Unified calculations engine delegated to centralized calculation layer
+  const calculateLendDetails = (lend: Lend) => computeLendDetails(lend);
 
   // Metrics aggregate sums
   let aggPrincipalLent = 0;
@@ -338,9 +271,39 @@ function LendingContent() {
         title="Lending Tracker"
         description="Track capital lent to friends or assets, manage simple/compound returns, and verify schedules."
         action={
-          <Button onClick={handleAddNew} className="rounded-xl bg-primary hover:bg-primary/95 shadow-sm w-full sm:w-auto">
-            <Plus className="mr-2 h-4 w-4" /> Lend Capital
-          </Button>
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+            <ModuleExportButtons
+              testIdPrefix="lending"
+              buildTable={() => ({
+                title: "Lending & Receivables Report",
+                subtitle: "Principal lent, expected returns, repayments, and receivables",
+                userName: profile?.fullName || user?.email || "Budgetly User",
+                summaryMetrics: [
+                  { label: "Principal Lent", value: `${aggPrincipalLent}`, numericAmount: aggPrincipalLent },
+                  { label: "Interest Expected", value: `${aggInterestEarned}`, numericAmount: aggInterestEarned },
+                  { label: "Recovered", value: `${aggActualRecovered}`, numericAmount: aggActualRecovered },
+                  { label: "Remaining Receivable", value: `${aggOutstanding}`, numericAmount: aggOutstanding },
+                ],
+                headers: ["Title", "Borrower", "Principal", "Expected", "Recovered", "Remaining", "Status"],
+                rows: lends.map((l) => {
+                  const c = calculateLendDetails(l);
+                  return [
+                    l.lendName,
+                    l.personName,
+                    c.principal,
+                    c.totalReturn,
+                    c.totalPaid,
+                    c.outstandingBalance,
+                    l.status,
+                  ];
+                }),
+                filenamePrefix: "budgetly_lending",
+              })}
+            />
+            <Button onClick={handleAddNew} data-testid="lending-add-btn" className="rounded-xl bg-primary hover:bg-primary/95 shadow-sm flex-1 sm:flex-initial">
+              <Plus className="mr-2 h-4 w-4" /> Lend Capital
+            </Button>
+          </div>
         }
       />
 

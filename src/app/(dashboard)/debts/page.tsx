@@ -11,6 +11,9 @@ import { PageHeader } from "@/components/shared/page-header";
 import { EmptyState } from "@/components/shared/empty-state";
 import { ListSkeleton } from "@/components/shared/loading-skeleton";
 import { DebtForm } from "@/components/debts/debt-form";
+import { ModuleExportButtons } from "@/components/shared/module-export-buttons";
+import { computeDebtDetails } from "@/lib/debt-lending-calculations";
+import { roundAmount } from "@/lib/money";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -57,7 +60,7 @@ import { format, differenceInDays, addDays, addWeeks, addMonths, addYears, isAft
 import { Timestamp } from "firebase/firestore";
 
 function DebtsContent() {
-  const { user } = useAuthStore();
+  const { user, profile } = useAuthStore();
   const searchParams = useSearchParams();
   const action = searchParams.get("action");
 
@@ -173,8 +176,8 @@ function DebtsContent() {
     setRepaySubmitting(true);
     try {
       const calculations = calculateDebtDetails(targetDebt);
-      const interestPortion = Math.min(amountToRepay, calculations.remainingInterest);
-      const principalPortion = amountToRepay - interestPortion;
+      const interestPortion = roundAmount(Math.min(amountToRepay, calculations.remainingInterest));
+      const principalPortion = roundAmount(amountToRepay - interestPortion);
 
       const newRepayment: Repayment = {
         id: crypto.randomUUID(),
@@ -223,83 +226,8 @@ function DebtsContent() {
     }
   };
 
-  // Unified calculations engine for a single debt document
-  const calculateDebtDetails = (debt: Debt) => {
-    const P = debt.amount;
-    const R = debt.interestRate || 0;
-    const startDate = toSafeDate(debt.date);
-    const endDate = toSafeDate(debt.dueDate);
-    const repaymentsList = debt.repayments || [];
-
-    // T = duration in years
-    const durationInDays = startDate && endDate ? differenceInDays(endDate, startDate) : 0;
-    const T = Math.max(0.01, durationInDays / 365.25);
-
-    // Interest Amount
-    const interest =
-      debt.interestType === "compound"
-        ? P * Math.pow(1 + R / 100, T) - P
-        : P * (R / 100) * T;
-
-    const totalPayable = P + interest;
-    const totalRepaid = repaymentsList.reduce((sum, r) => sum + r.amount, 0);
-    const outstandingBalance = Math.max(0, totalPayable - totalRepaid);
-
-    const paidInterest = repaymentsList.reduce((sum, r) => sum + r.interestPortion, 0);
-    const paidPrincipal = repaymentsList.reduce((sum, r) => sum + r.principalPortion, 0);
-
-    const remainingInterest = Math.max(0, interest - paidInterest);
-    const remainingPrincipal = Math.max(0, P - paidPrincipal);
-
-    const progressPercent = totalPayable > 0 ? Math.min(100, Math.round((totalRepaid / totalPayable) * 100)) : 0;
-
-    // Repayments frequency cycle estimation
-    let cyclesPerYear = 12;
-    if (debt.repaymentFrequency === "daily") cyclesPerYear = 365;
-    else if (debt.repaymentFrequency === "weekly") cyclesPerYear = 52;
-    else if (debt.repaymentFrequency === "quarterly") cyclesPerYear = 4;
-    else if (debt.repaymentFrequency === "yearly") cyclesPerYear = 1;
-
-    const totalCycles = Math.max(1, Math.round(T * cyclesPerYear));
-    const emiAmount = totalPayable / totalCycles;
-    const paymentsRemaining = Math.max(0, Math.ceil(outstandingBalance / emiAmount));
-
-    // Next Payment Date estimate
-    let nextPaymentDate: Date | null = startDate;
-    if (repaymentsList.length > 0) {
-      const lastRepayDate = toSafeDate(repaymentsList[repaymentsList.length - 1].date);
-      if (lastRepayDate) nextPaymentDate = lastRepayDate;
-    }
-    if (nextPaymentDate) {
-      if (debt.repaymentFrequency === "daily") nextPaymentDate = addDays(nextPaymentDate, 1);
-      else if (debt.repaymentFrequency === "weekly") nextPaymentDate = addWeeks(nextPaymentDate, 1);
-      else if (debt.repaymentFrequency === "monthly") nextPaymentDate = addMonths(nextPaymentDate, 1);
-      else if (debt.repaymentFrequency === "quarterly") nextPaymentDate = addMonths(nextPaymentDate, 3);
-      else if (debt.repaymentFrequency === "yearly") nextPaymentDate = addYears(nextPaymentDate, 1);
-    }
-
-    return {
-      principal: P,
-      interest,
-      totalPayable,
-      totalRepaid,
-      outstandingBalance,
-      remainingInterest,
-      remainingPrincipal,
-      progressPercent,
-      emiAmount,
-      paymentsRemaining,
-      nextPaymentDate,
-      durationInDays,
-      isOverdue: !!(endDate && isAfter(new Date(), endDate) && outstandingBalance > 0),
-      isUpcoming: !!(
-        nextPaymentDate &&
-        isBefore(new Date(), nextPaymentDate) &&
-        differenceInDays(nextPaymentDate, new Date()) <= 3 &&
-        outstandingBalance > 0
-      ),
-    };
-  };
+  // Unified calculations engine delegated to centralized calculation layer
+  const calculateDebtDetails = (debt: Debt) => computeDebtDetails(debt);
 
   // Summarize stats for all debts
   const compiledDebts = debts.map((d) => ({
@@ -387,9 +315,36 @@ function DebtsContent() {
         title="Debts Management"
         description="Track principal portions, compounding interest, EMI repayments, and payoff timelines."
         action={
-          <Button onClick={handleAddNew} className="rounded-xl bg-primary hover:bg-primary/95 shadow-sm w-full sm:w-auto">
-            <Plus className="mr-2 h-4 w-4" /> Add Debt
-          </Button>
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+            <ModuleExportButtons
+              testIdPrefix="debts"
+              buildTable={() => ({
+                title: "Debts & Loan Amortization Report",
+                subtitle: "Principal, interest, repayments, and remaining liabilities",
+                userName: profile?.fullName || user?.email || "Budgetly User",
+                summaryMetrics: [
+                  { label: "Total Borrowed", value: `${totalBorrowed}`, numericAmount: totalBorrowed },
+                  { label: "Total Interest", value: `${totalInterest}`, numericAmount: totalInterest },
+                  { label: "Total Repaid", value: `${totalRepaid}`, numericAmount: totalRepaid },
+                  { label: "Outstanding Debt", value: `${outstandingDebt}`, numericAmount: outstandingDebt },
+                ],
+                headers: ["Debt Name", "Lender", "Principal", "Interest", "Repaid", "Outstanding", "Status"],
+                rows: compiledDebts.map((d) => [
+                  d.debtName,
+                  d.personName,
+                  d.calc.principal,
+                  d.calc.interest,
+                  d.calc.totalRepaid,
+                  d.calc.outstandingBalance,
+                  d.status,
+                ]),
+                filenamePrefix: "budgetly_debts",
+              })}
+            />
+            <Button onClick={handleAddNew} data-testid="debts-add-btn" className="rounded-xl bg-primary hover:bg-primary/95 shadow-sm flex-1 sm:flex-initial">
+              <Plus className="mr-2 h-4 w-4" /> Add Debt
+            </Button>
+          </div>
         }
       />
 

@@ -59,6 +59,7 @@ import { PageHeader } from "@/components/shared/page-header";
 import { CardSkeleton, ListSkeleton } from "@/components/shared/loading-skeleton";
 import { ExpenseForm } from "@/components/expenses/expense-form";
 import { IncomeForm } from "@/components/income/income-form";
+import { ModuleExportButtons } from "@/components/shared/module-export-buttons";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -724,14 +725,46 @@ function DashboardContent() {
           <div className="flex flex-wrap gap-2 w-full sm:w-auto items-center">
             <Badge
               variant="outline"
+              data-testid="dashboard-active-month"
               className="rounded-xl px-3 py-1.5 text-xs font-semibold border-primary/25 bg-primary/10 text-primary flex items-center gap-1.5"
             >
               <CalendarDays className="h-3.5 w-3.5" />
               {currentMonth.label}
             </Badge>
+            <ModuleExportButtons
+              testIdPrefix="dashboard"
+              buildTable={() => ({
+                title: "Dashboard Executive Snapshot",
+                subtitle: `Active Month (${currentMonth.label}) & Balance Sheet`,
+                userName: getGreetingName(),
+                periodLabel: currentMonth.label,
+                summaryMetrics: [
+                  { label: "Monthly Income", value: `${monthlySummary.totalIncome}`, numericAmount: monthlySummary.totalIncome },
+                  { label: "Monthly Expenses", value: `${monthlySummary.totalExpenses}`, numericAmount: monthlySummary.totalExpenses },
+                  { label: "Monthly Net Savings", value: `${monthlySummary.netSavings}`, numericAmount: monthlySummary.netSavings },
+                  { label: "Net Worth", value: `${netWorth}`, numericAmount: netWorth },
+                  { label: "Health Score", value: `${healthScore}/100 (${healthReport.grade})` },
+                ],
+                headers: ["Metric", "Value (INR)"],
+                rows: [
+                  ["Monthly Income", monthlySummary.totalIncome],
+                  ["Monthly Expenses", monthlySummary.totalExpenses],
+                  ["Monthly Net Savings", monthlySummary.netSavings],
+                  ["Budget Allocated", monthlySummary.budgetAllocated],
+                  ["Budget Utilized", monthlySummary.budgetUtilized],
+                  ["Investment Portfolio", portfolioValue],
+                  ["Gullak Balance", gullakBalance],
+                  ["Outstanding Debt", outstandingDebt],
+                  ["Active Lending", outstandingLend],
+                  ["Net Worth", netWorth],
+                ],
+                filenamePrefix: "budgetly_dashboard",
+              })}
+            />
             <Button
               onClick={() => setExpenseFormOpen(true)}
               variant="outline"
+              data-testid="dashboard-add-expense-btn"
               className="flex-1 sm:flex-initial rounded-xl border-border bg-card hover:bg-accent hover:text-accent-foreground shadow-sm"
             >
               <PlusCircle className="mr-2 h-4 w-4 text-primary" />
@@ -739,6 +772,7 @@ function DashboardContent() {
             </Button>
             <Button
               onClick={() => setIncomeFormOpen(true)}
+              data-testid="dashboard-add-income-btn"
               className="flex-1 sm:flex-initial rounded-xl bg-primary text-white hover:bg-primary/95 shadow-sm"
             >
               <PlusCircle className="mr-2 h-4 w-4" />
@@ -799,7 +833,7 @@ function DashboardContent() {
                   </div>
                 </CardHeader>
                 <CardContent>
-                  <div className="text-lg font-bold text-emerald-500 tracking-tight">
+                  <div data-testid="kpi-monthly-income" className="text-lg font-bold text-emerald-500 tracking-tight">
                     {formatCurrency(monthlySummary.totalIncome)}
                   </div>
                   <span className="text-[9px] text-muted-foreground mt-1.5 block">
@@ -822,7 +856,7 @@ function DashboardContent() {
                   </div>
                 </CardHeader>
                 <CardContent>
-                  <div className="text-lg font-bold text-primary tracking-tight">
+                  <div data-testid="kpi-monthly-expenses" className="text-lg font-bold text-primary tracking-tight">
                     {formatCurrency(monthlySummary.totalExpenses)}
                   </div>
                   <span className="text-[9px] text-muted-foreground mt-1.5 block">

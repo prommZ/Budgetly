@@ -431,6 +431,7 @@ function SettingsInner() {
 
               <Button
                 onClick={handleExportData}
+                data-testid="settings-export-json-btn"
                 disabled={exportingData}
                 className="w-full rounded-xl bg-card border-border hover:bg-accent hover:text-accent-foreground border text-foreground flex justify-start items-center gap-3 h-11 text-sm font-semibold"
               >
@@ -444,6 +445,7 @@ function SettingsInner() {
 
               <Button
                 onClick={handleResetCache}
+                data-testid="settings-reset-cache-btn"
                 disabled={resettingCache}
                 className="w-full rounded-xl bg-card border-border hover:bg-destructive/10 hover:text-destructive border text-foreground flex justify-start items-center gap-3 h-11 text-sm font-semibold"
               >
@@ -472,6 +474,7 @@ function SettingsInner() {
                   <Label htmlFor="password">New Password</Label>
                   <Input
                     id="password"
+                    data-testid="settings-password-input"
                     type="password"
                     placeholder="••••••••"
                     className="bg-background/50 rounded-xl"
@@ -487,6 +490,7 @@ function SettingsInner() {
                   <Label htmlFor="confirmPassword">Confirm Password</Label>
                   <Input
                     id="confirmPassword"
+                    data-testid="settings-confirm-password-input"
                     type="password"
                     placeholder="••••••••"
                     className="bg-background/50 rounded-xl"
@@ -500,6 +504,7 @@ function SettingsInner() {
 
                 <Button
                   type="submit"
+                  data-testid="settings-password-submit"
                   disabled={submittingPassword}
                   className="w-full rounded-xl bg-primary hover:bg-primary/95 text-xs font-semibold h-10"
                 >
@@ -526,6 +531,7 @@ function SettingsInner() {
             <CardContent>
               <Button
                 variant="destructive"
+                data-testid="settings-signout-btn"
                 onClick={handleSignOut}
                 className="w-full rounded-xl h-10 text-xs font-semibold flex items-center justify-center gap-2"
               >

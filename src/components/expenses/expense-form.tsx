@@ -341,6 +341,7 @@ export function ExpenseForm({
               <Label htmlFor="amount">Amount ({selectedCurrency})</Label>
               <Input
                 id="amount"
+                data-testid="expense-amount"
                 type="number"
                 step="any"
                 placeholder="0.00"
@@ -410,12 +411,12 @@ export function ExpenseForm({
                     value={field.value ?? ""}
                     disabled={submitting}
                   >
-                    <SelectTrigger className="bg-background/50 border-input">
+                    <SelectTrigger data-testid="expense-category-trigger" className="bg-background/50 border-input">
                       <SelectValue placeholder="Select category" />
                     </SelectTrigger>
                     <SelectContent>
                       {EXPENSE_CATEGORIES.map((cat) => (
-                        <SelectItem key={cat.value} value={cat.value}>
+                        <SelectItem key={cat.value} value={cat.value} data-testid={`expense-category-item-${cat.value}`}>
                           <span className="mr-2">{cat.icon}</span>
                           {cat.label}
                         </SelectItem>
@@ -497,6 +498,7 @@ export function ExpenseForm({
             <div className="space-y-1.5">
               <Label>Merchant (Optional)</Label>
               <Input
+                data-testid="expense-merchant"
                 placeholder="e.g., Swiggy, Amazon"
                 className="bg-background/50"
                 disabled={submitting}
@@ -510,6 +512,7 @@ export function ExpenseForm({
             <label className="flex items-center gap-2 text-xs font-medium cursor-pointer select-none">
               <input
                 type="checkbox"
+                data-testid="expense-recurring-checkbox"
                 className="rounded border-border accent-primary"
                 {...register("isRecurring")}
               />
@@ -543,6 +546,7 @@ export function ExpenseForm({
             <Label htmlFor="notes">Notes (Optional)</Label>
             <Textarea
               id="notes"
+              data-testid="expense-notes"
               placeholder="Add details about this purchase..."
               className="bg-background/50 resize-none h-16"
               disabled={submitting}
@@ -574,7 +578,7 @@ export function ExpenseForm({
             >
               Cancel
             </Button>
-            <Button type="submit" disabled={submitting} className="min-w-[100px]">
+            <Button type="submit" data-testid="expense-submit" disabled={submitting} className="min-w-[100px]">
               {submitting ? (
                 <>
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />

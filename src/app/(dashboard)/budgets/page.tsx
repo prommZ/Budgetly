@@ -26,6 +26,7 @@ import { Budget, Expense } from "@/types";
 import { PageHeader } from "@/components/shared/page-header";
 import { EmptyState } from "@/components/shared/empty-state";
 import { BudgetForm } from "@/components/budgets/budget-form";
+import { ModuleExportButtons } from "@/components/shared/module-export-buttons";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
@@ -55,7 +56,7 @@ import { toast } from "sonner";
 import { Input } from "@/components/ui/input";
 
 export default function BudgetsPage() {
-  const { user } = useAuthStore();
+  const { user, profile } = useAuthStore();
   const currentMonth = useCurrentISTMonth();
   const [loadedMonth, setLoadedMonth] = useState<string | null>(null);
   const [budgets, setBudgets] = useState<Budget[]>([]);
@@ -336,8 +337,34 @@ export default function BudgetsPage() {
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
+            <ModuleExportButtons
+              testIdPrefix="budgets"
+              buildTable={() => ({
+                title: "Budget Performance",
+                subtitle: "Monthly category allocations vs actual spending",
+                userName: profile?.fullName || user?.email || "Budgetly User",
+                periodLabel: selectedBounds.label,
+                summaryMetrics: [
+                  { label: "Allocated", value: `${budgetSummary.allocated}`, numericAmount: budgetSummary.allocated },
+                  { label: "Utilized", value: `${budgetSummary.utilized}`, numericAmount: budgetSummary.utilized },
+                  { label: "Remaining", value: `${budgetSummary.remaining}`, numericAmount: budgetSummary.remaining },
+                  { label: "Utilization", value: `${budgetSummary.utilizationPercent}%` },
+                ],
+                headers: ["Month", "Category", "Allocated (INR)", "Spent (INR)", "Remaining (INR)", "Used (%)"],
+                rows: budgetSummary.rows.map((r) => [
+                  r.monthLabel,
+                  r.categoryLabel,
+                  r.allocated,
+                  r.spent,
+                  r.remaining,
+                  `${r.utilizationPercent}%`,
+                ]),
+                filenamePrefix: "budgetly_budgets",
+              })}
+            />
             <Button
               onClick={handleAddNew}
+              data-testid="budgets-add-btn"
               className="rounded-xl bg-primary hover:bg-primary/95 shadow-sm flex-1 sm:flex-initial"
             >
               <Plus className="mr-2 h-4 w-4" /> Create Budget

@@ -153,6 +153,7 @@ export function TopBar() {
         <Button
           variant="ghost"
           size="icon"
+          data-testid="mobile-menu-trigger"
           className="md:hidden"
           onClick={toggleSidebar}
         >

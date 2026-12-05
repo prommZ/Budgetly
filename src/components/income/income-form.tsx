@@ -264,6 +264,7 @@ export function IncomeForm({
               <Label htmlFor="amount">Amount ({selectedCurrency})</Label>
               <Input
                 id="amount"
+                data-testid="income-amount"
                 type="number"
                 step="any"
                 placeholder="0.00"
@@ -332,12 +333,12 @@ export function IncomeForm({
                     value={field.value ?? ""}
                     disabled={submitting}
                   >
-                    <SelectTrigger className="bg-background/50 border-input">
+                    <SelectTrigger data-testid="income-source-trigger" className="bg-background/50 border-input">
                       <SelectValue placeholder="Select source" />
                     </SelectTrigger>
                     <SelectContent>
                       {INCOME_SOURCES.map((src) => (
-                        <SelectItem key={src.value} value={src.value}>
+                        <SelectItem key={src.value} value={src.value} data-testid={`income-source-item-${src.value}`}>
                           <span className="mr-2">{src.icon}</span>
                           {src.label}
                         </SelectItem>
@@ -449,6 +450,7 @@ export function IncomeForm({
             <Label htmlFor="notes">Notes (Optional)</Label>
             <Textarea
               id="notes"
+              data-testid="income-notes"
               placeholder="Add details about this payment..."
               className="bg-background/50 resize-none h-16"
               disabled={submitting}
@@ -479,7 +481,7 @@ export function IncomeForm({
             >
               Cancel
             </Button>
-            <Button type="submit" disabled={submitting} className="min-w-[100px]">
+            <Button type="submit" data-testid="income-submit" disabled={submitting} className="min-w-[100px]">
               {submitting ? (
                 <>
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />

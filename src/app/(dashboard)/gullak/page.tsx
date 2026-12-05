@@ -9,6 +9,8 @@ import { onSnapshotListener, addDocument, updateDocument, deleteDocument, addAud
 import { formatCurrency, cn } from "@/lib/utils";
 import { toSafeDate, toSafeMillis, formatSafeDate, compareDatesAsc, compareDatesDesc } from "@/lib/date-utils";
 import { PageHeader } from "@/components/shared/page-header";
+import { ModuleExportButtons } from "@/components/shared/module-export-buttons";
+import { buildGullakModuleExport } from "@/lib/report-generator";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -275,7 +277,7 @@ function TeddySVG({ stage, health, locked }: { stage: number; health: number; lo
 }
 
 function GullakContent() {
-  const { user } = useAuthStore();
+  const { user, profile } = useAuthStore();
   const searchParams = useSearchParams();
   const action = searchParams.get("action");
 
@@ -1261,15 +1263,28 @@ function GullakContent() {
         title="Savings Gullak"
         description="A traditional Indian-style digital clay pot savings tracker. Lock assets, set limits, and earn warnings."
         action={
-          <Button onClick={() => {
-            setGoalVal(gullak.goalAmount.toString());
-            setDurationVal((gullak.targetDuration ?? 12).toString());
-            setDelayVal((gullak.targetDelay ?? 0).toString());
-            setLockDate(toSafeDate(gullak.lockedUntil));
-            setGoalOpen(true);
-          }} variant="outline" className="rounded-xl border-border bg-card shadow-sm w-full sm:w-auto">
-            Setup Goal & Lock
-          </Button>
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+            <ModuleExportButtons
+              testIdPrefix="gullak"
+              buildTable={() =>
+                buildGullakModuleExport(
+                  profile?.fullName || user?.email || "Budgetly User",
+                  transactions as any,
+                  gullak.currentSavings,
+                  gullak.goalAmount
+                )
+              }
+            />
+            <Button onClick={() => {
+              setGoalVal(gullak.goalAmount.toString());
+              setDurationVal((gullak.targetDuration ?? 12).toString());
+              setDelayVal((gullak.targetDelay ?? 0).toString());
+              setLockDate(toSafeDate(gullak.lockedUntil));
+              setGoalOpen(true);
+            }} variant="outline" data-testid="gullak-setup-btn" className="rounded-xl border-border bg-card shadow-sm flex-1 sm:flex-initial">
+              Setup Goal & Lock
+            </Button>
+          </div>
         }
       />
 

@@ -38,6 +38,7 @@ import {
 import { PageHeader } from "@/components/shared/page-header";
 import { EmptyState } from "@/components/shared/empty-state";
 import { ListSkeleton } from "@/components/shared/loading-skeleton";
+import { ModuleExportButtons } from "@/components/shared/module-export-buttons";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -80,7 +81,7 @@ function advanceRenewalDate(current: Date, cycle: BillingCycle): Date {
 }
 
 export default function SubscriptionsPage() {
-  const { user } = useAuthStore();
+  const { user, profile } = useAuthStore();
   const [loading, setLoading] = useState(true);
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [wallets, setWallets] = useState<Wallet[]>([]);
@@ -387,9 +388,34 @@ export default function SubscriptionsPage() {
         title="Subscription Manager"
         description="Track recurring memberships, renewal dates, reminders, and confirm payments without duplicate charges."
         action={
-          <Button onClick={openCreate} className="rounded-xl bg-primary hover:bg-primary/95">
-            <Plus className="mr-2 h-4 w-4" /> Add Subscription
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <ModuleExportButtons
+              testIdPrefix="subscriptions"
+              buildTable={() => ({
+                title: "Subscriptions Report",
+                subtitle: "Recurring memberships and annualized costs",
+                userName: profile?.fullName || user?.email || "Budgetly User",
+                summaryMetrics: [
+                  { label: "Active Subscriptions", value: `${activeSubs.length}` },
+                  { label: "Monthly Cost", value: `${monthlyCost}`, numericAmount: monthlyCost },
+                  { label: "Annualized Cost", value: `${annualCost}`, numericAmount: annualCost },
+                ],
+                headers: ["Service", "Cycle", "Amount (INR)", "Method", "Next Renewal", "Status"],
+                rows: subscriptions.map((s) => [
+                  s.name,
+                  s.billingCycle,
+                  s.amount,
+                  s.paymentMethod,
+                  formatSafeDate(s.nextRenewalDate, "yyyy-MM-dd"),
+                  s.status,
+                ]),
+                filenamePrefix: "budgetly_subscriptions",
+              })}
+            />
+            <Button onClick={openCreate} data-testid="subscriptions-add-btn" className="rounded-xl bg-primary hover:bg-primary/95">
+              <Plus className="mr-2 h-4 w-4" /> Add Subscription
+            </Button>
+          </div>
         }
       />
 

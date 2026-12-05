@@ -12,6 +12,9 @@ import { EmptyState } from "@/components/shared/empty-state";
 import { ListSkeleton } from "@/components/shared/loading-skeleton";
 import { AssetForm } from "@/components/portfolio/asset-form";
 import { NetWorthTracker } from "@/components/portfolio/net-worth-tracker";
+import { ModuleExportButtons } from "@/components/shared/module-export-buttons";
+import { computePortfolioSummary } from "@/lib/debt-lending-calculations";
+import { roundAmount } from "@/lib/money";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -80,7 +83,7 @@ const RISK_COLORS: Record<string, string> = {
 };
 
 function PortfolioContent() {
-  const { user } = useAuthStore();
+  const { user, profile } = useAuthStore();
   const searchParams = useSearchParams();
   const action = searchParams.get("action");
 
@@ -138,11 +141,9 @@ function PortfolioContent() {
     setFormOpen(true);
   };
 
-  // Calculations
-  const totalInvested = assets.reduce((sum, a) => sum + a.investmentAmount, 0);
-  const totalCurrentValue = assets.reduce((sum, a) => sum + a.currentValue, 0);
-  const totalGainLoss = totalCurrentValue - totalInvested;
-  const returnPercentage = totalInvested > 0 ? (totalGainLoss / totalInvested) * 100 : 0;
+  // Centralized portfolio calculations
+  const { totalInvested, totalCurrentValue, totalGainLoss, returnPercentage } =
+    computePortfolioSummary(assets);
 
   // Best/Worst performers
   let bestPerformer: { name: string; returns: number } | null = null;
@@ -215,9 +216,35 @@ function PortfolioContent() {
         title="Asset Portfolio"
         description="Track stocks, mutual funds, gold, pension pots, and Custom assets value growth in one unified terminal."
         action={
-          <Button onClick={handleAddNew} className="rounded-xl bg-primary hover:bg-primary/95 shadow-sm w-full sm:w-auto">
-            <Plus className="mr-2 h-4 w-4" /> Add Asset
-          </Button>
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+            <ModuleExportButtons
+              testIdPrefix="portfolio"
+              buildTable={() => ({
+                title: "Investment Portfolio Report",
+                subtitle: "Asset allocation, invested capital, and current valuation",
+                userName: profile?.fullName || user?.email || "Budgetly User",
+                summaryMetrics: [
+                  { label: "Invested", value: `${totalInvested}`, numericAmount: totalInvested },
+                  { label: "Current Value", value: `${totalCurrentValue}`, numericAmount: totalCurrentValue },
+                  { label: "Gain/Loss", value: `${totalGainLoss}`, numericAmount: totalGainLoss },
+                  { label: "Return (%)", value: `${returnPercentage}%` },
+                ],
+                headers: ["Asset", "Category", "Invested", "Current Value", "Profit/Loss", "Risk"],
+                rows: assets.map((a) => [
+                  a.assetName,
+                  a.category,
+                  a.investmentAmount,
+                  a.currentValue,
+                  roundAmount(a.currentValue - a.investmentAmount),
+                  a.riskLevel,
+                ]),
+                filenamePrefix: "budgetly_portfolio",
+              })}
+            />
+            <Button onClick={handleAddNew} data-testid="portfolio-add-btn" className="rounded-xl bg-primary hover:bg-primary/95 shadow-sm flex-1 sm:flex-initial">
+              <Plus className="mr-2 h-4 w-4" /> Add Asset
+            </Button>
+          </div>
         }
       />
 

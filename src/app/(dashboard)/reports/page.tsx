@@ -33,8 +33,10 @@ import {
   Expense,
   FinancialSnapshot,
   GoalContribution,
+  GullakGoal,
   Income,
   Lend,
+  SavingsGoal,
   Subscription,
   Wallet as WalletAccount,
 } from "@/types";
@@ -113,6 +115,8 @@ export default function ReportsPage() {
   const [lends, setLends] = useState<Lend[]>([]);
   const [assets, setAssets] = useState<Asset[]>([]);
   const [snapshots, setSnapshots] = useState<FinancialSnapshot[]>([]);
+  const [goals, setGoals] = useState<SavingsGoal[]>([]);
+  const [gullak, setGullak] = useState<GullakGoal | null>(null);
   const [loadedPeriodKey, setLoadedPeriodKey] = useState<string | null>(null);
   const [mounted, setMounted] = useState<boolean>(false);
   const [budgetMonthFilter, setBudgetMonthFilter] = useState<string>("all");
@@ -259,6 +263,10 @@ export default function ReportsPage() {
       onSnapshotListener(user.uid, "lends", (d) => setLends(d as Lend[])),
       onSnapshotListener(user.uid, "assets", (d) => setAssets(d as Asset[])),
       onSnapshotListener(user.uid, "financial_snapshots", (d) => setSnapshots(d as FinancialSnapshot[])),
+      onSnapshotListener(user.uid, "savings_goals", (d) => setGoals(d as SavingsGoal[])),
+      onSnapshotListener(user.uid, "gullak_config", (d) => {
+        if (d.length > 0) setGullak(d[0] as GullakGoal);
+      }),
     ];
     return () => unsubs.forEach((u) => u());
   }, [user]);
@@ -348,14 +356,24 @@ export default function ReportsPage() {
     userName: profile?.fullName || profile?.username || user?.displayName || "Budgetly User",
     userEmail: user?.email || "",
     periodLabel: activePeriod.label,
+    currency: profile?.preferences?.currency || "INR",
     startDate: activePeriod.start,
     endDateInclusive: new Date(activePeriod.endExclusive.getTime() - 1),
     summary,
     incomeBreakdown: incomeBreakdown.bySource,
     expenseBreakdown: expenseBreakdown.byCategory,
     budgetRows: budgetSummary.rows,
+    monthlyComparison,
     expenses,
     incomes,
+    wallets,
+    debts,
+    lends,
+    assets,
+    subscriptions,
+    goals,
+    snapshots,
+    gullakBalance: gullak?.currentSavings || 0,
   });
 
   const handleDownloadPDF = () => {
@@ -410,6 +428,7 @@ export default function ReportsPage() {
             <Button
               variant="outline"
               onClick={handleDownloadExcel}
+              data-testid="report-export-xlsx"
               className="flex-1 sm:flex-initial rounded-xl border-input bg-card hover:bg-accent text-xs"
             >
               <FileSpreadsheet className="mr-2 h-4 w-4" /> Excel
@@ -417,12 +436,14 @@ export default function ReportsPage() {
             <Button
               variant="outline"
               onClick={handleDownloadCSV}
+              data-testid="report-export-csv"
               className="flex-1 sm:flex-initial rounded-xl border-input bg-card hover:bg-accent text-xs"
             >
               <Download className="mr-2 h-4 w-4" /> CSV
             </Button>
             <Button
               onClick={handleDownloadPDF}
+              data-testid="report-export-pdf"
               className="flex-1 sm:flex-initial rounded-xl bg-primary text-white hover:bg-primary/95 text-xs shadow-sm"
             >
               <FileText className="mr-2 h-4 w-4" /> PDF Statement
@@ -449,6 +470,7 @@ export default function ReportsPage() {
               ).map((item) => (
                 <Button
                   key={item.id}
+                  data-testid={`report-preset-${item.id}`}
                   variant={preset === item.id ? "default" : "outline"}
                   size="xs"
                   onClick={() => setPreset(item.id)}
@@ -537,7 +559,7 @@ export default function ReportsPage() {
                   <TrendingUp className="h-3.5 w-3.5 text-emerald-500" />
                   Total Income
                 </div>
-                <p className="text-sm sm:text-base font-bold text-emerald-500 mt-1">
+                <p data-testid="report-kpi-income" className="text-sm sm:text-base font-bold text-emerald-500 mt-1">
                   {formatCurrency(summary.totalIncome)}
                 </p>
               </div>
@@ -547,7 +569,7 @@ export default function ReportsPage() {
                   <TrendingDown className="h-3.5 w-3.5 text-primary" />
                   Total Expenses
                 </div>
-                <p className="text-sm sm:text-base font-bold text-primary mt-1">
+                <p data-testid="report-kpi-expenses" className="text-sm sm:text-base font-bold text-primary mt-1">
                   {formatCurrency(summary.totalExpenses)}
                 </p>
               </div>
@@ -558,6 +580,7 @@ export default function ReportsPage() {
                   Net Savings
                 </div>
                 <p
+                  data-testid="report-kpi-savings"
                   className={`text-sm sm:text-base font-bold mt-1 ${
                     summary.netSavings >= 0 ? "text-violet-500" : "text-destructive"
                   }`}
@@ -571,7 +594,7 @@ export default function ReportsPage() {
                   <Percent className="h-3.5 w-3.5 text-cyan-500" />
                   Savings Rate
                 </div>
-                <p className="text-sm sm:text-base font-bold text-cyan-500 mt-1">
+                <p data-testid="report-kpi-savings-rate" className="text-sm sm:text-base font-bold text-cyan-500 mt-1">
                   {summary.savingsRate}%
                 </p>
               </div>
@@ -581,7 +604,7 @@ export default function ReportsPage() {
                   <Wallet className="h-3.5 w-3.5 text-sky-500" />
                   Budget Allocated
                 </div>
-                <p className="text-sm sm:text-base font-bold text-sky-500 mt-1">
+                <p data-testid="report-kpi-budget-allocated" className="text-sm sm:text-base font-bold text-sky-500 mt-1">
                   {formatCurrency(summary.budgetAllocated)}
                 </p>
               </div>
@@ -591,7 +614,7 @@ export default function ReportsPage() {
                   <Target className="h-3.5 w-3.5 text-amber-500" />
                   Budget Utilized
                 </div>
-                <p className="text-sm sm:text-base font-bold text-amber-500 mt-1">
+                <p data-testid="report-kpi-budget-utilized" className="text-sm sm:text-base font-bold text-amber-500 mt-1">
                   {formatCurrency(summary.budgetUtilized)} ({summary.budgetUtilizationPercent}%)
                 </p>
               </div>
@@ -601,7 +624,7 @@ export default function ReportsPage() {
                   <Wallet className="h-3.5 w-3.5 text-emerald-500" />
                   Remaining Budget
                 </div>
-                <p className="text-sm sm:text-base font-bold text-emerald-500 mt-1">
+                <p data-testid="report-kpi-budget-remaining" className="text-sm sm:text-base font-bold text-emerald-500 mt-1">
                   {formatCurrency(summary.remainingBudget)}
                 </p>
               </div>

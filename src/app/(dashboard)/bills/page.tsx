@@ -449,7 +449,7 @@ export default function BillsPage() {
         title="Bills & EMI Reminders"
         description="Track rent, utilities, credit cards, insurance, and loan EMIs with principal/interest schedules."
         action={
-          <Button onClick={openCreate} className="rounded-xl bg-primary hover:bg-primary/95">
+          <Button onClick={openCreate} data-testid="bills-add-btn" className="rounded-xl bg-primary hover:bg-primary/95">
             <Plus className="mr-2 h-4 w-4" /> Add Bill / EMI
           </Button>
         }
@@ -628,6 +628,7 @@ export default function BillsPage() {
               <div className="space-y-1.5">
                 <Label>Bill / EMI Name *</Label>
                 <Input
+                  data-testid="bill-name-input"
                   placeholder="House Rent, Car EMI, BESCOM"
                   value={billName}
                   onChange={(e) => setBillName(e.target.value)}
@@ -637,6 +638,7 @@ export default function BillsPage() {
               <div className="space-y-1.5">
                 <Label>Amount (INR) *</Label>
                 <Input
+                  data-testid="bill-amount-input"
                   type="number"
                   step="any"
                   value={amount}
@@ -805,7 +807,7 @@ export default function BillsPage() {
               <Button type="button" variant="outline" onClick={() => setModalOpen(false)}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={saving}>
+              <Button type="submit" data-testid="bill-submit-btn" disabled={saving}>
                 {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
                 Save Bill / EMI
               </Button>

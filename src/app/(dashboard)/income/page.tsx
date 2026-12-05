@@ -23,6 +23,7 @@ import { PageHeader } from "@/components/shared/page-header";
 import { EmptyState } from "@/components/shared/empty-state";
 import { ListSkeleton } from "@/components/shared/loading-skeleton";
 import { IncomeForm } from "@/components/income/income-form";
+import { ModuleExportButtons } from "@/components/shared/module-export-buttons";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -63,7 +64,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Calendar } from "@/components/ui/calendar";
 
 function IncomeContent() {
-  const { user } = useAuthStore();
+  const { user, profile } = useAuthStore();
   const searchParams = useSearchParams();
   const action = searchParams.get("action");
   const currentMonth = useCurrentISTMonth();
@@ -200,8 +201,31 @@ function IncomeContent() {
               <History className="mr-1.5 h-3.5 w-3.5" />
               Past Months
             </Link>
+            <ModuleExportButtons
+              testIdPrefix="income"
+              buildTable={() => ({
+                title: "Income Ledger",
+                subtitle: "Monthly cash inflows and sources",
+                userName: profile?.fullName || user?.email || "Budgetly User",
+                periodLabel: currentMonth.label,
+                summaryMetrics: [
+                  { label: "Total Income", value: `${totalEarnings}`, numericAmount: totalEarnings },
+                  { label: "Entries", value: `${filteredIncomes.length}` },
+                ],
+                headers: ["Date (IST)", "Source", "Wallet", "Amount (INR)", "Notes"],
+                rows: filteredIncomes.map((i) => [
+                  formatSafeDate(i.date, "yyyy-MM-dd HH:mm"),
+                  i.source,
+                  i.walletName || "Unassigned",
+                  i.amount,
+                  i.notes || "-",
+                ]),
+                filenamePrefix: "budgetly_income",
+              })}
+            />
             <Button
               onClick={handleAddNew}
+              data-testid="income-add-btn"
               className="rounded-xl bg-primary hover:bg-primary/95 shadow-sm flex-1 sm:flex-initial"
             >
               <Plus className="mr-2 h-4 w-4" /> Add Income

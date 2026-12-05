@@ -330,12 +330,13 @@ export default function SplitsPage() {
             <Button
               variant="outline"
               onClick={() => setGroupModalOpen(true)}
+              data-testid="splits-new-group-btn"
               className="rounded-xl"
             >
               <Plus className="mr-1.5 h-4 w-4 text-primary" /> New Group
             </Button>
             {activeGroup && (
-              <Button onClick={openAddExpenseModal} className="rounded-xl bg-primary">
+              <Button onClick={openAddExpenseModal} data-testid="splits-add-expense-btn" className="rounded-xl bg-primary">
                 <Plus className="mr-1.5 h-4 w-4" /> Add Shared Expense
               </Button>
             )}
@@ -546,6 +547,7 @@ export default function SplitsPage() {
             <div className="space-y-1.5">
               <Label>Group Name *</Label>
               <Input
+                data-testid="split-group-name-input"
                 placeholder="Goa Trip, Flat 402 Roommates"
                 value={groupName}
                 onChange={(e) => setGroupName(e.target.value)}
@@ -555,6 +557,7 @@ export default function SplitsPage() {
             <div className="space-y-1.5">
               <Label>Other Participants (comma-separated) *</Label>
               <Input
+                data-testid="split-group-members-input"
                 placeholder="Rahul, Ananya, Kabir"
                 value={participantNamesInput}
                 onChange={(e) => setParticipantNamesInput(e.target.value)}
@@ -573,7 +576,7 @@ export default function SplitsPage() {
               <Button type="button" variant="outline" onClick={() => setGroupModalOpen(false)}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={savingGroup}>
+              <Button type="submit" data-testid="split-group-submit" disabled={savingGroup}>
                 {savingGroup ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
                 Create Group
               </Button>
@@ -596,6 +599,7 @@ export default function SplitsPage() {
               <div className="space-y-1.5">
                 <Label>Description *</Label>
                 <Input
+                  data-testid="split-expense-title-input"
                   placeholder="Hotel Booking, Dinner"
                   value={expTitle}
                   onChange={(e) => setExpTitle(e.target.value)}
@@ -605,6 +609,7 @@ export default function SplitsPage() {
               <div className="space-y-1.5">
                 <Label>Total Amount (INR) *</Label>
                 <Input
+                  data-testid="split-expense-amount-input"
                   type="number"
                   step="any"
                   placeholder="3000"
@@ -730,7 +735,7 @@ export default function SplitsPage() {
               <Button type="button" variant="outline" onClick={() => setExpModalOpen(false)}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={savingExpense}>
+              <Button type="submit" data-testid="split-expense-submit" disabled={savingExpense}>
                 {savingExpense ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
                 Save Shared Expense
               </Button>

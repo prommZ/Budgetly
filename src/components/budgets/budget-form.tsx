@@ -186,12 +186,12 @@ export function BudgetForm({
                   value={field.value ?? ""}
                   disabled={submitting || !!budgetId}
                 >
-                  <SelectTrigger className="bg-background/50 border-input">
+                  <SelectTrigger data-testid="budget-category-trigger" className="bg-background/50 border-input">
                     <SelectValue placeholder="Select category" />
                   </SelectTrigger>
                   <SelectContent>
                     {EXPENSE_CATEGORIES.map((cat) => (
-                      <SelectItem key={cat.value} value={cat.value}>
+                      <SelectItem key={cat.value} value={cat.value} data-testid={`budget-category-item-${cat.value}`}>
                         <span className="mr-2">{cat.icon}</span>
                         {cat.label}
                       </SelectItem>
@@ -210,6 +210,7 @@ export function BudgetForm({
             <Label htmlFor="limit">Monthly Limit (INR)</Label>
             <Input
               id="limit"
+              data-testid="budget-limit"
               type="number"
               step="any"
               placeholder="0.00"
@@ -227,6 +228,7 @@ export function BudgetForm({
             <Label htmlFor="month">Month</Label>
             <Input
               id="month"
+              data-testid="budget-month"
               type="month"
               className="bg-background/50"
               disabled={submitting || !!budgetId}
@@ -246,7 +248,7 @@ export function BudgetForm({
             >
               Cancel
             </Button>
-            <Button type="submit" disabled={submitting} className="min-w-[100px]">
+            <Button type="submit" data-testid="budget-submit" disabled={submitting} className="min-w-[100px]">
               {submitting ? (
                 <>
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />

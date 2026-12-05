@@ -1,6 +1,5 @@
 import { Asset, Debt, Lend, ManualNetWorthItem, SavingsGoal, Wallet } from "@/types";
-import { differenceInDays } from "date-fns";
-import { toSafeDate } from "./date-utils";
+import { computeDebtDetails, computeLendDetails } from "./debt-lending-calculations";
 import { roundAmount } from "./money";
 
 export interface NetWorthBreakdown {
@@ -23,45 +22,11 @@ export interface NetWorthBreakdown {
 }
 
 export function computeDebtRemaining(d: Debt): number {
-  const P = Number(d.amount) || 0;
-  const R = Number(d.interestRate) || 0;
-  const startDate = toSafeDate(d.date);
-  const endDate = toSafeDate(d.dueDate);
-  const repaymentsList = d.repayments || [];
-  const totalRepaid = repaymentsList.reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
-  if (!startDate || !endDate) {
-    return Math.max(0, P - totalRepaid);
-  }
-  const durationInDays = differenceInDays(endDate, startDate);
-  const T = Math.max(0.01, durationInDays / 365.25);
-  const interest =
-    d.interestType === "none"
-      ? 0
-      : d.interestType === "compound"
-      ? P * Math.pow(1 + R / 100, T) - P
-      : P * (R / 100) * T;
-  return Math.max(0, roundAmount(P + interest - totalRepaid));
+  return computeDebtDetails(d).outstandingBalance;
 }
 
 export function computeLendRemaining(l: Lend): number {
-  const P = Number(l.amount) || 0;
-  const R = Number(l.interestRate) || 0;
-  const startDate = toSafeDate(l.date);
-  const endDate = toSafeDate(l.returnDate);
-  const repaymentsList = l.repayments || [];
-  const totalPaid = repaymentsList.reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
-  if (!startDate || !endDate) {
-    return Math.max(0, P - totalPaid);
-  }
-  const durationInDays = differenceInDays(endDate, startDate);
-  const T = Math.max(0.01, durationInDays / 365.25);
-  const interest =
-    l.interestType === "none"
-      ? 0
-      : l.interestType === "compound"
-      ? P * Math.pow(1 + R / 100, T) - P
-      : P * (R / 100) * T;
-  return Math.max(0, roundAmount(P + interest - totalPaid));
+  return computeLendDetails(l).outstandingBalance;
 }
 
 /**

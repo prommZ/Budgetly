@@ -5,9 +5,12 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "build:webpack": "next build --webpack",
     "start": "next start",
     "lint": "eslint",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:seed": "node scripts/seed-emulator.mjs",
+    "test:selenium": "bash scripts/run-e2e-selenium.sh"
   },
   "dependencies": {
     "@base-ui/react": "^1.5.0",

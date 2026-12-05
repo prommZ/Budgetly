@@ -1,14 +1,23 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useAuthStore } from "@/stores/auth-store";
 import { onSnapshotListener } from "@/lib/firebase/firestore";
 import { formatCurrency, cn } from "@/lib/utils";
-import { toSafeDate } from "@/lib/date-utils";
+import {
+  formatSafeDate,
+  getISTLastNMonthsBounds,
+  isWithinISTBounds,
+  toSafeDate,
+} from "@/lib/date-utils";
+import { useCurrentISTMonth } from "@/hooks/use-current-month";
+import { computeDebtDetails, computeLendDetails } from "@/lib/debt-lending-calculations";
+import { roundAmount, sumAmounts } from "@/lib/money";
 import { Expense, Income, Debt, Lend, Asset } from "@/types";
 import { EXPENSE_CATEGORIES } from "@/lib/constants";
 import { PageHeader } from "@/components/shared/page-header";
 import { ChartSkeleton } from "@/components/shared/loading-skeleton";
+import { ModuleExportButtons } from "@/components/shared/module-export-buttons";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -45,7 +54,8 @@ import {
 import { TrendingDown, PiggyBank, Award, Lightbulb, Handshake, ArrowRightLeft } from "lucide-react";
 
 export default function AnalyticsPage() {
-  const { user } = useAuthStore();
+  const { user, profile } = useAuthStore();
+  const currentMonth = useCurrentISTMonth();
   const [loading, setLoading] = useState(true);
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [incomes, setIncomes] = useState<Income[]>([]);
@@ -53,6 +63,7 @@ export default function AnalyticsPage() {
   const [lending, setLending] = useState<Lend[]>([]);
   const [assets, setAssets] = useState<Asset[]>([]);
   const [gullakTransactions, setGullakTransactions] = useState<any[]>([]);
+  const [scopeMode, setScopeMode] = useState<"current-month" | "last-3-months" | "lifetime">("current-month");
 
   // Filter States
   const [timeframe, setTimeframe] = useState<"weekly" | "monthly" | "yearly">("monthly");
@@ -104,7 +115,7 @@ export default function AnalyticsPage() {
 
     const unsubLending = onSnapshotListener(
       user.uid,
-      "lending",
+      "lends",
       (docs) => {
         setLending(docs as Lend[]);
         setLoading(false);
@@ -121,17 +132,52 @@ export default function AnalyticsPage() {
     };
   }, [user]);
 
-  // Calculations
-  const totalIncome = incomes.reduce((sum, item) => sum + item.amount, 0);
-  const totalExpense = expenses.reduce((sum, item) => sum + item.amount, 0);
-  const totalSavings = Math.max(0, totalIncome - totalExpense);
-  const savingsRate = totalIncome > 0 ? Math.round((totalSavings / totalIncome) * 100) : 0;
+  // Scope-aware transactions (defaults to current calendar month in IST)
+  const threeMonthBounds = useMemo(
+    () => getISTLastNMonthsBounds(3, currentMonth.start),
+    [currentMonth.start]
+  );
+
+  const scopedExpenses = useMemo(() => {
+    if (scopeMode === "current-month") {
+      return expenses.filter((e) =>
+        isWithinISTBounds(e.date, currentMonth.start, currentMonth.endExclusive)
+      );
+    }
+    if (scopeMode === "last-3-months") {
+      return expenses.filter((e) =>
+        isWithinISTBounds(e.date, threeMonthBounds.start, threeMonthBounds.endExclusive)
+      );
+    }
+    return expenses;
+  }, [expenses, scopeMode, currentMonth, threeMonthBounds]);
+
+  const scopedIncomes = useMemo(() => {
+    if (scopeMode === "current-month") {
+      return incomes.filter((i) =>
+        isWithinISTBounds(i.date, currentMonth.start, currentMonth.endExclusive)
+      );
+    }
+    if (scopeMode === "last-3-months") {
+      return incomes.filter((i) =>
+        isWithinISTBounds(i.date, threeMonthBounds.start, threeMonthBounds.endExclusive)
+      );
+    }
+    return incomes;
+  }, [incomes, scopeMode, currentMonth, threeMonthBounds]);
+
+  // Calculations (integer-paise precision)
+  const totalIncome = sumAmounts(scopedIncomes.map((item) => item.amount));
+  const totalExpense = sumAmounts(scopedExpenses.map((item) => item.amount));
+  const totalSavings = roundAmount(totalIncome - totalExpense);
+  const savingsRate =
+    totalIncome > 0 ? Math.round((totalSavings / totalIncome) * 1000) / 10 : 0;
 
   // 1. Expense Category Distribution Chart (Pie)
   const categoryChartData = EXPENSE_CATEGORIES.map((cat) => {
-    const total = expenses
-      .filter((e) => e.category === cat.value)
-      .reduce((sum, e) => sum + e.amount, 0);
+    const total = sumAmounts(
+      scopedExpenses.filter((e) => e.category === cat.value).map((e) => e.amount)
+    );
     return {
       name: cat.label,
       value: total,
@@ -333,74 +379,60 @@ export default function AnalyticsPage() {
   const topCategory = topCategoryItem ? `${topCategoryItem.name} (${formatCurrency(topCategoryItem.value)})` : "No data";
 
   const getHighestExpenseDay = () => {
-    if (expenses.length === 0) return "No data";
-    const dayTotals = expenses.reduce((acc, exp) => {
-      const d = toSafeDate(exp.date);
-      if (!d) return acc;
-      const dayStr = format(d, "yyyy-MM-dd");
-      acc[dayStr] = (acc[dayStr] || 0) + exp.amount;
+    if (scopedExpenses.length === 0) return "No data";
+    const dayTotals = scopedExpenses.reduce((acc, exp) => {
+      const dayStr = formatSafeDate(exp.date, "yyyy-MM-dd", "");
+      if (!dayStr) return acc;
+      acc[dayStr] = roundAmount((acc[dayStr] || 0) + (Number(exp.amount) || 0));
       return acc;
     }, {} as Record<string, number>);
 
     const highestDay = Object.keys(dayTotals).sort((a, b) => dayTotals[b] - dayTotals[a])[0];
-    return highestDay ? `${format(new Date(highestDay), "MMMM d, yyyy")} (${formatCurrency(dayTotals[highestDay])})` : "No data";
+    if (!highestDay) return "No data";
+    const [yy, mm, dd] = highestDay.split("-").map(Number);
+    return `${format(new Date(yy, mm - 1, dd), "MMMM d, yyyy")} (${formatCurrency(dayTotals[highestDay])})`;
   };
 
   const getAverageDailyExpense = () => {
-    if (expenses.length === 0) return 0;
-    const dates = expenses
-      .map((e) => toSafeDate(e.date))
-      .filter((d): d is Date => d !== null)
-      .map((d) => format(d, "yyyy-MM-dd"));
+    if (scopedExpenses.length === 0) return 0;
+    const dates = scopedExpenses
+      .map((e) => formatSafeDate(e.date, "yyyy-MM-dd", ""))
+      .filter(Boolean);
     const uniqueDaysCount = new Set(dates).size || 1;
-    return Math.round(totalExpense / uniqueDaysCount);
+    return roundAmount(totalExpense / uniqueDaysCount);
   };
 
-  // Debt & Lending Aggregated Statistics for HUD
+  // Debt & Lending Aggregated Statistics using centralized calculators
   const activeDebtsCount = debts.filter((d) => d.status === "pending").length;
-  const totalPrincipalBorrowed = debts.reduce((sum, d) => sum + d.amount, 0);
-  const totalOutstandingDebt = debts.reduce((sum, d) => {
-    const P = d.amount;
-    const R = d.interestRate || 0;
-    const dDate = toSafeDate(d.date);
-    const elapsedYears = dDate ? differenceInDays(new Date(), dDate) / 365.25 : 0;
-    const interest = d.interestType === "compound"
-      ? P * Math.pow(1 + R / 100, Math.max(0, elapsedYears)) - P
-      : P * (R / 100) * Math.max(0, elapsedYears);
-    const repaidVal = (d.repayments || []).reduce((s, r) => s + r.amount, 0);
-    return sum + Math.max(0, P + interest - repaidVal);
-  }, 0);
+  const totalPrincipalBorrowed = sumAmounts(debts.map((d) => d.amount));
+  const totalOutstandingDebt = sumAmounts(
+    debts.filter((d) => d.status === "pending").map((d) => computeDebtDetails(d).outstandingBalance)
+  );
 
   const activeLendsCount = lending.filter((l) => l.status === "pending").length;
-  const totalPrincipalLent = lending.reduce((sum, l) => sum + l.amount, 0);
-  const totalOutstandingLending = lending.reduce((sum, l) => {
-    const P = l.amount;
-    const R = l.interestRate || 0;
-    const lDate = toSafeDate(l.date);
-    const elapsedYears = lDate ? differenceInDays(new Date(), lDate) / 365.25 : 0;
-    const interest = l.interestType === "compound"
-      ? P * Math.pow(1 + R / 100, Math.max(0, elapsedYears)) - P
-      : P * (R / 100) * Math.max(0, elapsedYears);
-    const repaidVal = (l.repayments || []).reduce((s, r) => s + r.amount, 0);
-    return sum + Math.max(0, P + interest - repaidVal);
-  }, 0);
+  const totalPrincipalLent = sumAmounts(lending.map((l) => l.amount));
+  const totalOutstandingLending = sumAmounts(
+    lending.filter((l) => l.status === "pending").map((l) => computeLendDetails(l).outstandingBalance)
+  );
 
-  // Compiled Financial Health Score Calculations
-  const dtiRatio = totalIncome > 0 ? (totalOutstandingDebt / totalIncome) : 0;
+  // Compiled Financial Health Score Calculations (deterministic, never fabricated)
+  const dtiRatio = totalIncome > 0 ? totalOutstandingDebt / totalIncome : 0;
   const dtiPercent = Math.round(dtiRatio * 100);
 
-  // Components:
-  // 1. Savings Rate component (max 40 pts)
-  const savingsRateScore = Math.min(40, (savingsRate / 100) * 40);
-
-  // 2. Debt-to-Income component (max 30 pts)
-  const dtiScore = Math.max(0, 30 * (1 - Math.min(1, totalOutstandingDebt / (totalIncome || 1))));
-
-  // 3. Portfolio diversity (max 30 pts)
+  const savingsRateScore = totalIncome > 0 ? Math.min(40, Math.max(0, (savingsRate / 100) * 40)) : 0;
+  const dtiScore =
+    totalIncome > 0
+      ? Math.max(0, 30 * (1 - Math.min(1, totalOutstandingDebt / totalIncome)))
+      : totalOutstandingDebt === 0
+      ? 30
+      : 0;
   const uniqueAssetCategories = new Set(assets.map((a) => a.category)).size;
   const diversityScore = Math.min(30, uniqueAssetCategories * 10);
 
-  const financialHealthScore = Math.round(savingsRateScore + dtiScore + diversityScore) || 50;
+  const financialHealthScore = Math.min(
+    100,
+    Math.max(0, Math.round(savingsRateScore + dtiScore + diversityScore))
+  );
 
   let healthStatus = "Moderate";
   let healthColor = "text-amber-500 bg-amber-500/10 border-amber-500/20";
@@ -419,7 +451,57 @@ export default function AnalyticsPage() {
     <>
       <PageHeader
         title="Analytics"
-        description="Visualize expense trends, income correlations, and category distributions."
+        description={`Visualize expense trends, income correlations, and category distributions (${
+          scopeMode === "current-month"
+            ? currentMonth.label
+            : scopeMode === "last-3-months"
+            ? threeMonthBounds.label
+            : "Lifetime"
+        }).`}
+        action={
+          <div className="flex flex-wrap items-center gap-2">
+            {(
+              [
+                { id: "current-month", label: currentMonth.label },
+                { id: "last-3-months", label: "Last 3 Months" },
+                { id: "lifetime", label: "Lifetime" },
+              ] as const
+            ).map((s) => (
+              <Button
+                key={s.id}
+                size="xs"
+                variant={scopeMode === s.id ? "default" : "outline"}
+                onClick={() => setScopeMode(s.id)}
+                className="rounded-xl text-xs h-8 px-3"
+              >
+                {s.label}
+              </Button>
+            ))}
+            <ModuleExportButtons
+              testIdPrefix="analytics"
+              buildTable={() => ({
+                title: "Analytics Summary",
+                subtitle: "Category distribution & trend analysis",
+                userName: profile?.fullName || user?.email || "Budgetly User",
+                periodLabel:
+                  scopeMode === "current-month"
+                    ? currentMonth.label
+                    : scopeMode === "last-3-months"
+                    ? threeMonthBounds.label
+                    : "Lifetime",
+                summaryMetrics: [
+                  { label: "Total Income", value: `${totalIncome}`, numericAmount: totalIncome },
+                  { label: "Total Expenses", value: `${totalExpense}`, numericAmount: totalExpense },
+                  { label: "Net Savings", value: `${totalSavings}`, numericAmount: totalSavings },
+                  { label: "Savings Rate", value: `${savingsRate}%` },
+                ],
+                headers: ["Period", "Income (INR)", "Expense (INR)", "Savings (INR)", "Net Worth (INR)"],
+                rows: trendData.map((t) => [t.name, t.income, t.expense, t.savings, t.netWorth]),
+                filenamePrefix: "budgetly_analytics",
+              })}
+            />
+          </div>
+        }
       />
 
       {loading || !mounted ? (

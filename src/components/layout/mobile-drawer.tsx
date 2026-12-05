@@ -104,10 +104,12 @@ export function MobileDrawer() {
                 const IconComponent = iconMap[item.icon];
                 const isActive = pathname === item.href;
 
+                const slug = item.href === "/" ? "dashboard" : item.href.replace(/^\//, "");
                 return (
                   <Link
                     key={item.href}
                     href={item.href}
+                    data-testid={`mobile-nav-${slug}`}
                     onClick={() => setSidebarOpen(false)}
                     className={cn(
                       "flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-medium transition-all group",
@@ -135,6 +137,7 @@ export function MobileDrawer() {
         <div className="p-4 border-t border-border">
           <Button
             variant="ghost"
+            data-testid="mobile-logout"
             onClick={handleSignOut}
             className="w-full flex items-center justify-start gap-3 rounded-xl text-destructive hover:bg-destructive/10 hover:text-destructive px-4 py-3"
           >

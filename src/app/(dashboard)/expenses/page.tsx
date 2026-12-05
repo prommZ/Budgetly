@@ -24,6 +24,7 @@ import { EmptyState } from "@/components/shared/empty-state";
 import { ListSkeleton } from "@/components/shared/loading-skeleton";
 import { ExpenseForm } from "@/components/expenses/expense-form";
 import { ReceiptScannerDialog } from "@/components/expenses/receipt-scanner-dialog";
+import { ModuleExportButtons } from "@/components/shared/module-export-buttons";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -65,7 +66,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Calendar } from "@/components/ui/calendar";
 
 function ExpensesContent() {
-  const { user } = useAuthStore();
+  const { user, profile } = useAuthStore();
   const searchParams = useSearchParams();
   const action = searchParams.get("action");
   const currentMonth = useCurrentISTMonth();
@@ -203,15 +204,40 @@ function ExpensesContent() {
               <History className="mr-1.5 h-3.5 w-3.5" />
               Past Months
             </Link>
+            <ModuleExportButtons
+              testIdPrefix="expenses"
+              buildTable={() => ({
+                title: "Expenses Ledger",
+                subtitle: "Monthly cash outflows and categories",
+                userName: profile?.fullName || user?.email || "Budgetly User",
+                periodLabel: currentMonth.label,
+                summaryMetrics: [
+                  { label: "Total Expenses", value: `${totalSpent}`, numericAmount: totalSpent },
+                  { label: "Transactions", value: `${filteredExpenses.length}` },
+                ],
+                headers: ["Date (IST)", "Category", "Merchant", "Wallet", "Amount (INR)", "Notes"],
+                rows: filteredExpenses.map((e) => [
+                  formatSafeDate(e.date, "yyyy-MM-dd HH:mm"),
+                  e.category,
+                  e.merchantName || "-",
+                  e.walletName || "Unassigned",
+                  e.amount,
+                  e.notes || "-",
+                ]),
+                filenamePrefix: "budgetly_expenses",
+              })}
+            />
             <Button
               variant="outline"
               onClick={() => setScannerOpen(true)}
+              data-testid="expenses-scan-btn"
               className="rounded-xl border-border bg-card hover:bg-accent"
             >
               <ScanLine className="mr-1.5 h-4 w-4 text-primary" /> Scan Receipt
             </Button>
             <Button
               onClick={handleAddNew}
+              data-testid="expenses-add-btn"
               className="rounded-xl bg-primary hover:bg-primary/95 shadow-sm flex-1 sm:flex-initial"
             >
               <Plus className="mr-2 h-4 w-4" /> Add Expense

@@ -24,6 +24,10 @@ export async function signIn(email: string, password: string) {
 // ─── Sign Out ────────────────────────────────────────────
 export async function signOut() {
   await firebaseSignOut(auth);
+  if (typeof window !== "undefined") {
+    localStorage.removeItem("cachedProfile");
+    localStorage.removeItem("profileCompleted");
+  }
 }
 
 // ─── Reset Password ──────────────────────────────────────

@@ -38,13 +38,23 @@ function checkRateLimit(uid: string): boolean {
   return true;
 }
 
+const USE_EMULATORS = process.env.NEXT_PUBLIC_USE_FIREBASE_EMULATORS === "true";
+const AUTH_EMULATOR_URL =
+  process.env.NEXT_PUBLIC_FIREBASE_AUTH_EMULATOR_URL || "http://127.0.0.1:9099";
+const FIRESTORE_EMULATOR_ORIGIN = `http://${
+  process.env.NEXT_PUBLIC_FIRESTORE_EMULATOR_HOST || "127.0.0.1"
+}:${process.env.NEXT_PUBLIC_FIRESTORE_EMULATOR_PORT || "8080"}`;
+
 async function verifyFirebaseIdToken(
   idToken: string,
   apiKey: string
 ): Promise<{ uid: string; email?: string } | null> {
   try {
+    const baseUrl = USE_EMULATORS
+      ? `${AUTH_EMULATOR_URL}/identitytoolkit.googleapis.com/v1/accounts:lookup`
+      : "https://identitytoolkit.googleapis.com/v1/accounts:lookup";
     const res = await fetch(
-      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+      `${baseUrl}?key=${encodeURIComponent(apiKey)}`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -91,7 +101,8 @@ async function fetchUserSubcollection(
   idToken: string
 ): Promise<any[]> {
   try {
-    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    const fsHost = USE_EMULATORS ? FIRESTORE_EMULATOR_ORIGIN : "https://firestore.googleapis.com";
+    const url = `${fsHost}/v1/projects/${encodeURIComponent(
       projectId
     )}/databases/(default)/documents/users/${encodeURIComponent(uid)}/${encodeURIComponent(
       subcollection

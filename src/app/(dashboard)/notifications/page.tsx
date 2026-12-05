@@ -7,6 +7,7 @@ import { useNotificationStore } from "@/stores/notification-store";
 import {
   deleteDocument,
   getDocuments,
+  limit,
   onSnapshotListener,
   orderBy,
   recordNotificationIfNew,
@@ -64,7 +65,7 @@ export default function NotificationsPage() {
         setNotifications(docs as AppNotification[]);
         setLoading(false);
       },
-      [orderBy("createdAt", "desc")]
+      [orderBy("createdAt", "desc"), limit(100)]
     );
 
     return () => unsubscribe();
@@ -206,6 +207,7 @@ export default function NotificationsPage() {
             <Button
               variant="outline"
               onClick={handleScanSmartAlerts}
+              data-testid="notifications-scan-btn"
               disabled={scanning}
               className="rounded-xl text-xs font-semibold"
             >
@@ -220,6 +222,7 @@ export default function NotificationsPage() {
               <Button
                 variant="outline"
                 onClick={handleMarkAllAsRead}
+                data-testid="notifications-mark-all-btn"
                 className="rounded-xl text-xs font-semibold"
               >
                 <CheckCheck className="mr-1.5 h-3.5 w-3.5" /> Mark all read
@@ -228,6 +231,7 @@ export default function NotificationsPage() {
             <Button
               variant="ghost"
               onClick={handleClearRead}
+              data-testid="notifications-clear-read-btn"
               className="rounded-xl text-xs text-muted-foreground"
             >
               <Trash2 className="mr-1.5 h-3.5 w-3.5" /> Clear read
@@ -243,10 +247,10 @@ export default function NotificationsPage() {
           <Tabs defaultValue="all" value={activeTab} onValueChange={setActiveTab} className="w-full">
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-border pb-2">
               <TabsList className="bg-muted/50 p-1 rounded-xl">
-                <TabsTrigger value="all" className="rounded-lg text-xs font-semibold">
+                <TabsTrigger value="all" data-testid="notifications-tab-all" className="rounded-lg text-xs font-semibold">
                   All ({notifications.length})
                 </TabsTrigger>
-                <TabsTrigger value="unread" className="rounded-lg text-xs font-semibold">
+                <TabsTrigger value="unread" data-testid="notifications-tab-unread" className="rounded-lg text-xs font-semibold">
                   Unread
                   {unreadCount > 0 && (
                     <Badge className="ml-1.5 h-4 w-4 rounded-full p-0 flex items-center justify-center text-[9px] bg-primary text-white border-none">
@@ -268,6 +272,7 @@ export default function NotificationsPage() {
                   <Button
                     key={cat.id}
                     size="xs"
+                    data-testid={`notifications-filter-${cat.id}`}
                     variant={categoryFilter === cat.id ? "default" : "outline"}
                     onClick={() => setCategoryFilter(cat.id)}
                     className="rounded-xl text-[11px] h-7 px-2.5"

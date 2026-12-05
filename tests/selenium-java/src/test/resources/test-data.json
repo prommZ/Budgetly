@@ -1,0 +1,67 @@
+{
+  "users": {
+    "primary": {
+      "email": "qa1@budgetly.test",
+      "password": "Password123!",
+      "name": "Aarav QA"
+    },
+    "secondary": {
+      "email": "qa2@budgetly.test",
+      "password": "Password123!",
+      "name": "Priya Isolation",
+      "secretNote": "STRICT_ISOLATION_SECRET_NOTE"
+    }
+  },
+  "seededTotals": {
+    "monthlyIncome": 135000,
+    "monthlyExpenses": 26500,
+    "netSavings": 108500,
+    "budgetAllocated": 35000
+  },
+  "newExpense": {
+    "amount": 1250,
+    "category": "shopping",
+    "merchant": "Amazon QA",
+    "notes": "Selenium E2E Expense Item"
+  },
+  "newIncome": {
+    "amount": 8500,
+    "source": "freelance",
+    "notes": "Selenium E2E Income Item"
+  },
+  "newBudget": {
+    "category": "entertainment",
+    "limit": 4500
+  },
+  "newWallet": {
+    "name": "ICICI QA Savings",
+    "startingBalance": 25000
+  },
+  "newSubscription": {
+    "name": "Spotify QA Duo",
+    "amount": 149
+  },
+  "newGoal": {
+    "name": "QA Japan Vacation",
+    "targetAmount": 180000
+  },
+  "newBill": {
+    "name": "Bescom QA Power",
+    "amount": 1850
+  },
+  "newDebt": {
+    "debtName": "QA Bike Loan",
+    "personName": "Axis Bank",
+    "amount": 40000
+  },
+  "newLend": {
+    "lendName": "QA Friend Loan",
+    "personName": "Vikram",
+    "amount": 5000
+  },
+  "newAsset": {
+    "assetName": "PPFAS Flexi Cap QA",
+    "invested": 25000,
+    "currentValue": 29500
+  }
+}

@@ -16,8 +16,22 @@ import {
 } from "@/lib/money";
 import {
   calculateBudgetSummary,
+  calculateExpenseBreakdown,
+  calculateIncomeBreakdown,
   calculatePeriodFinancialSummary,
 } from "@/lib/financial-calculations";
+import {
+  computeDebtDetails,
+  computeGullakSummary,
+  computeLendDetails,
+  computePortfolioSummary,
+} from "@/lib/debt-lending-calculations";
+import {
+  buildCSVContent,
+  buildExcelWorkbook,
+  buildPDFDocument,
+  ReportExportPayload,
+} from "@/lib/report-generator";
 import { calculateFinancialHealthScore } from "@/lib/health-score";
 import { calculateNetWorthBreakdown } from "@/lib/net-worth";
 import { computeGroupBalances, computeSplitShares } from "@/lib/split-logic";
@@ -28,7 +42,7 @@ import { convertCurrencyAmount } from "@/lib/currency";
 import { evaluateSmartSpendingAlerts } from "@/lib/spending-alerts";
 import { evaluateNoSpendChallenge } from "@/lib/gamification";
 import { buildYearlyWrappedSummary } from "@/lib/wrapped";
-import { Budget, Expense, Income, NoSpendChallenge } from "@/types";
+import { Budget, Debt, Expense, Income, Lend, NoSpendChallenge } from "@/types";
 
 function ts(iso: string): Timestamp {
   return Timestamp.fromDate(new Date(iso));
@@ -415,5 +429,188 @@ describe("Forecasting, Smart Alerts, Challenges & Wrapped", () => {
     });
     expect(wrapped.hasData).toBe(true);
     expect(wrapped.totalExpenses).toBe(12000);
+  });
+});
+
+describe("Debt, Lending, Portfolio, Gullak & Report Generators", () => {
+  it("computes simple, compound, and zero-interest debt & lend schedules accurately", () => {
+    const simpleDebt: Debt = {
+      id: "d1",
+      debtName: "Home Loan Topup",
+      personName: "HDFC Bank",
+      debtType: "bank_loan",
+      notes: "Personal loan",
+      amount: 100000,
+      date: ts("2026-01-01T00:00:00+05:30"),
+      dueDate: ts("2027-01-01T00:00:00+05:30"),
+      interestRate: 12,
+      interestType: "simple",
+      repaymentFrequency: "monthly",
+      status: "pending",
+      repayments: [
+        {
+          id: "rep1",
+          amount: 10000,
+          principalPortion: 9000,
+          interestPortion: 1000,
+          date: ts("2026-02-01T00:00:00+05:30"),
+          notes: "Feb EMI",
+        },
+      ],
+      createdAt: ts("2026-01-01T00:00:00+05:30"),
+    };
+    const dRes = computeDebtDetails(simpleDebt, new Date("2026-03-01T00:00:00+05:30"));
+    expect(dRes.principal).toBe(100000);
+    expect(dRes.interest).toBeGreaterThan(11900);
+    expect(dRes.interest).toBeLessThan(12100);
+    expect(dRes.totalPayable).toBe(roundAmount(100000 + dRes.interest));
+    expect(dRes.totalRepaid).toBe(10000);
+    expect(dRes.outstandingBalance).toBe(roundAmount(dRes.totalPayable - 10000));
+    expect(dRes.remainingPrincipal).toBe(91000);
+
+    const noInterestLend: Lend = {
+      id: "l1",
+      lendName: "Friend Help",
+      personName: "Arjun",
+      notes: "Friendly loan",
+      amount: 15000,
+      date: ts("2026-10-01T00:00:00+05:30"),
+      returnDate: ts("2026-12-31T00:00:00+05:30"),
+      interestRate: 10,
+      interestType: "none",
+      repaymentFrequency: "monthly",
+      status: "pending",
+      repayments: [],
+      createdAt: ts("2026-10-01T00:00:00+05:30"),
+    };
+    const lRes = computeLendDetails(noInterestLend);
+    expect(lRes.interest).toBe(0);
+    expect(lRes.totalReturn).toBe(15000);
+    expect(lRes.outstandingBalance).toBe(15000);
+
+    const zeroDebt = computeDebtDetails({
+      ...simpleDebt,
+      amount: 0,
+      interestType: "compound",
+      repayments: [],
+    });
+    expect(zeroDebt.progressPercent).toBe(0);
+    expect(zeroDebt.totalPayable).toBe(0);
+
+    const port = computePortfolioSummary([
+      {
+        id: "a1",
+        assetName: "Nifty 50 ETF",
+        category: "etf",
+        riskLevel: "medium",
+        notes: "Index holding",
+        investmentAmount: 50000,
+        currentValue: 62500,
+        purchaseDate: ts("2026-01-01T00:00:00+05:30"),
+        createdAt: ts("2026-01-01T00:00:00+05:30"),
+      },
+    ]);
+    expect(port.totalGainLoss).toBe(12500);
+    expect(port.returnPercentage).toBe(25);
+
+    const gullak = computeGullakSummary([
+      {
+        id: "g1",
+        type: "deposit",
+        amount: 5000,
+        notes: "Deposit 1",
+        date: ts("2026-12-01T00:00:00+05:30"),
+      },
+      {
+        id: "g2",
+        type: "withdrawal",
+        amount: 1200,
+        notes: "Withdrawal 1",
+        date: ts("2026-12-02T00:00:00+05:30"),
+      },
+      {
+        id: "g3",
+        type: "deposit",
+        amount: 9999,
+        notes: "Deleted deposit",
+        isDeleted: true,
+        date: ts("2026-12-02T00:00:00+05:30"),
+      },
+    ]);
+    expect(gullak.netBalance).toBe(3800);
+    expect(gullak.transactionCount).toBe(2);
+  });
+
+  it("builds multi-page PDF, structured CSV, and 14-sheet Excel workbooks matching summary totals", () => {
+    const incomes: Income[] = [
+      {
+        id: "inc1",
+        amount: 120000,
+        source: "salary",
+        date: ts("2026-12-01T10:00:00+05:30"),
+        notes: "Monthly Salary",
+        createdAt: ts("2026-12-01T10:00:00+05:30"),
+      },
+    ];
+    const expenses: Expense[] = [
+      {
+        id: "exp1",
+        amount: 18500,
+        category: "food",
+        date: ts("2026-12-02T12:00:00+05:30"),
+        notes: "Groceries & Dining",
+        createdAt: ts("2026-12-02T12:00:00+05:30"),
+      },
+    ];
+    const budgets: Budget[] = [
+      {
+        id: "2026-12_food",
+        category: "food",
+        limit: 20000,
+        spent: 18500,
+        month: "2026-12",
+        year: 2026,
+        monthNumber: 12,
+        createdAt: ts("2026-12-01T00:00:00+05:30"),
+      },
+    ];
+    const summary = calculatePeriodFinancialSummary(expenses, incomes, budgets, ["2026-12"]);
+    const payload: ReportExportPayload = {
+      userName: "QA User",
+      userEmail: "qa1@budgetly.test",
+      periodLabel: "December 2026",
+      currency: "INR",
+      startDate: new Date("2026-12-01T00:00:00+05:30"),
+      endDateInclusive: new Date("2026-12-31T23:59:59+05:30"),
+      summary,
+      incomeBreakdown: calculateIncomeBreakdown(incomes).bySource,
+      expenseBreakdown: calculateExpenseBreakdown(expenses).byCategory,
+      budgetRows: calculateBudgetSummary(budgets, expenses, ["2026-12"]).rows,
+      expenses,
+      incomes,
+      wallets: [],
+      debts: [],
+      lends: [],
+      assets: [],
+      subscriptions: [],
+      goals: [],
+      snapshots: [],
+      gullakBalance: 3800,
+    };
+
+    const csv = buildCSVContent(payload);
+    expect(csv).toContain("Total Income,120000");
+    expect(csv).toContain("Total Expenses,18500");
+    expect(csv).toContain("Net Savings,101500");
+
+    const wb = buildExcelWorkbook(payload);
+    expect(wb.SheetNames).toHaveLength(14);
+    expect(wb.SheetNames).toContain("Executive Summary");
+    expect(wb.SheetNames).toContain("Expenses");
+    expect(wb.SheetNames).toContain("Budget Performance");
+    expect(wb.SheetNames).toContain("Net Worth");
+
+    const pdfDoc = buildPDFDocument(payload);
+    expect(pdfDoc.getNumberOfPages()).toBeGreaterThanOrEqual(2);
   });
 });
