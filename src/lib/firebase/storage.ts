@@ -5,7 +5,7 @@ import {
   deleteObject,
 } from "firebase/storage";
 import { Timestamp } from "firebase/firestore";
-import { storage } from "./config";
+import { getFirebaseStorage } from "./config";
 import { AttachmentMeta } from "@/types";
 
 export const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024; // 5 MB
@@ -37,7 +37,7 @@ export async function uploadProfilePicture(
   uid: string,
   file: File
 ): Promise<string> {
-  const storageRef = ref(storage, `users/${uid}/profile-picture`);
+  const storageRef = ref(getFirebaseStorage(), `users/${uid}/profile-picture`);
   const snapshot = await uploadBytes(storageRef, file);
   const downloadURL = await getDownloadURL(snapshot.ref);
   return downloadURL;
@@ -45,7 +45,7 @@ export async function uploadProfilePicture(
 
 // ─── Delete Profile Picture ─────────────────────────────
 export async function deleteProfilePicture(uid: string): Promise<void> {
-  const storageRef = ref(storage, `users/${uid}/profile-picture`);
+  const storageRef = ref(getFirebaseStorage(), `users/${uid}/profile-picture`);
   try {
     await deleteObject(storageRef);
   } catch {
@@ -58,7 +58,7 @@ export async function uploadFile(
   path: string,
   file: File
 ): Promise<string> {
-  const storageRef = ref(storage, path);
+  const storageRef = ref(getFirebaseStorage(), path);
   const snapshot = await uploadBytes(storageRef, file);
   const downloadURL = await getDownloadURL(snapshot.ref);
   return downloadURL;
@@ -77,7 +77,7 @@ export async function uploadUserAttachment(
 
   const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 80);
   const path = `users/${uid}/attachments/${recordType}/${Date.now()}_${safeName}`;
-  const storageRef = ref(storage, path);
+  const storageRef = ref(getFirebaseStorage(), path);
   const snapshot = await uploadBytes(storageRef, file, {
     contentType: file.type,
     customMetadata: {
@@ -101,7 +101,7 @@ export async function uploadUserAttachment(
 export async function deleteUserAttachment(path?: string | null): Promise<void> {
   if (!path) return;
   try {
-    const storageRef = ref(storage, path);
+    const storageRef = ref(getFirebaseStorage(), path);
     await deleteObject(storageRef);
   } catch {
     // Ignore missing object

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useAuthStore } from "@/stores/auth-store";
 import {
   addDocument,
@@ -26,6 +26,7 @@ import {
 import { PageHeader } from "@/components/shared/page-header";
 import { EmptyState } from "@/components/shared/empty-state";
 import { ListSkeleton } from "@/components/shared/loading-skeleton";
+import { ModuleExportButtons } from "@/components/shared/module-export-buttons";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -64,6 +65,7 @@ export default function SplitsPage() {
   const [groupDesc, setGroupDesc] = useState("");
   const [participantNamesInput, setParticipantNamesInput] = useState("");
   const [savingGroup, setSavingGroup] = useState(false);
+  const savingGroupRef = useRef(false);
 
   // Add Shared Expense Modal
   const [expModalOpen, setExpModalOpen] = useState(false);
@@ -77,6 +79,7 @@ export default function SplitsPage() {
   const [customValues, setCustomValues] = useState<Record<string, string>>({});
   const [recordMyShareToPersonal, setRecordMyShareToPersonal] = useState(true);
   const [savingExpense, setSavingExpense] = useState(false);
+  const savingExpenseRef = useRef(false);
 
   useEffect(() => {
     if (!user) return;
@@ -86,8 +89,8 @@ export default function SplitsPage() {
       (docs) => {
         const list = docs as SplitGroup[];
         setGroups(list);
-        if (list.length > 0 && !selectedGroupId) {
-          setSelectedGroupId(list[0].id);
+        if (list.length > 0) {
+          setSelectedGroupId((prev) => prev || list[0].id);
         }
         setLoading(false);
       },
@@ -110,7 +113,7 @@ export default function SplitsPage() {
       u2();
       u3();
     };
-  }, [user, selectedGroupId]);
+  }, [user]);
 
   const activeGroup = useMemo(
     () => groups.find((g) => g.id === selectedGroupId) || groups[0] || null,
@@ -158,6 +161,8 @@ export default function SplitsPage() {
       return;
     }
 
+    if (savingGroupRef.current) return;
+    savingGroupRef.current = true;
     setSavingGroup(true);
     try {
       const id = await addDocument(user.uid, "split_groups", {
@@ -176,6 +181,7 @@ export default function SplitsPage() {
     } catch {
       toast.error("Failed to create split group");
     } finally {
+      savingGroupRef.current = false;
       setSavingGroup(false);
     }
   };
@@ -225,6 +231,8 @@ export default function SplitsPage() {
     const userShare =
       computed.shares.find((s) => s.participantId === selfParticipant.id)?.amount || 0;
 
+    if (savingExpenseRef.current) return;
+    savingExpenseRef.current = true;
     setSavingExpense(true);
     try {
       const expDate = toISTCalendarDate(new Date(`${expDateStr}T12:00:00+05:30`));
@@ -269,6 +277,7 @@ export default function SplitsPage() {
       console.error(err);
       toast.error("Failed to save shared expense");
     } finally {
+      savingExpenseRef.current = false;
       setSavingExpense(false);
     }
   };
@@ -327,6 +336,34 @@ export default function SplitsPage() {
         description="Split trips, rent, and shared bills with friends. Only your actual personal share affects personal spending reports."
         action={
           <div className="flex flex-wrap gap-2">
+            {activeGroup && (
+              <ModuleExportButtons
+                testIdPrefix="splits"
+                buildTable={() => ({
+                  title: `Split Ledger — ${activeGroup.name}`,
+                  subtitle: "Shared expenses, personal share, and net balances",
+                  userName: profile?.fullName || user?.email || selfName,
+                  periodLabel: activeGroup.name,
+                  summaryMetrics: [
+                    { label: "Shared Expenses", value: `${groupExpenses.length}` },
+                    {
+                      label: "Total Group Spend",
+                      value: `${groupExpenses.reduce((s, e) => s + (Number(e.totalAmount) || 0), 0)}`,
+                      numericAmount: groupExpenses.reduce((s, e) => s + (Number(e.totalAmount) || 0), 0),
+                    },
+                  ],
+                  headers: ["Date (IST)", "Description", "Method", "Total (INR)", "Your Share (INR)"],
+                  rows: groupExpenses.map((e) => [
+                    formatSafeDate(e.date, "yyyy-MM-dd"),
+                    e.title,
+                    e.splitMethod,
+                    e.totalAmount,
+                    e.userShareAmount ?? 0,
+                  ]),
+                  filenamePrefix: "budgetly_splits",
+                })}
+              />
+            )}
             <Button
               variant="outline"
               onClick={() => setGroupModalOpen(true)}

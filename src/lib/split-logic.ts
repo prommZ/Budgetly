@@ -134,7 +134,20 @@ export function computeGroupBalances(
   for (const exp of expenses) {
     const payerId = exp.paidByParticipantId;
     minorMap.set(payerId, (minorMap.get(payerId) || 0) + toMinorUnits(exp.totalAmount));
-    for (const share of exp.shares || []) {
+
+    // Normalize shares whether stored as SplitShare[] or legacy { participantId: amount } map
+    const rawShares = (exp as unknown as { shares?: unknown }).shares;
+    const normalizedShares: SplitShare[] = Array.isArray(rawShares)
+      ? rawShares
+      : rawShares && typeof rawShares === "object"
+      ? Object.entries(rawShares as Record<string, unknown>).map(([participantId, amt]) => ({
+          participantId,
+          participantName: nameMap.get(participantId) || participantId,
+          amount: Number(amt) || 0,
+        }))
+      : [];
+
+    for (const share of normalizedShares) {
       minorMap.set(
         share.participantId,
         (minorMap.get(share.participantId) || 0) - toMinorUnits(share.amount)

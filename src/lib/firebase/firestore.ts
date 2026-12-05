@@ -22,7 +22,7 @@ import {
   Unsubscribe,
 } from "firebase/firestore";
 import { roundAmount } from "@/lib/money";
-import { db } from "./config";
+import { getFirebaseDb } from "./config";
 import { syncQueue } from "./sync-queue";
 import { useNetworkStore } from "@/stores/network-store";
 import { normalizeDocumentDates, rehydrateTimestamps } from "@/lib/date-utils";
@@ -90,7 +90,7 @@ export function applyQueueOverrides(uid: string, collectionName: string, items: 
 
 // ─── Get Collection Reference ────────────────────────────
 function getCollectionRef(uid: string, collectionName: string) {
-  return collection(db, "users", uid, collectionName);
+  return collection(getFirebaseDb(), "users", uid, collectionName);
 }
 
 // ─── Add Document ────────────────────────────────────────
@@ -151,7 +151,7 @@ export async function setDocument(
   }
 
   try {
-    const docRef = doc(db, "users", uid, collectionName, docId);
+    const docRef = doc(getFirebaseDb(), "users", uid, collectionName, docId);
     await setDoc(docRef, sanitizedData, { merge });
   } catch (err) {
     console.error(`Error in setDocument inside ${collectionName}:`, err);
@@ -197,7 +197,7 @@ export async function updateDocument(
   }
 
   try {
-    const docRef = doc(db, "users", uid, collectionName, docId);
+    const docRef = doc(getFirebaseDb(), "users", uid, collectionName, docId);
     await updateDoc(docRef, { ...sanitizedData, updatedAt: Timestamp.now() });
   } catch (err) {
     console.error(`Error in updateDocument inside ${collectionName}:`, err);
@@ -230,7 +230,7 @@ export async function deleteDocument(
   }
 
   try {
-    const docRef = doc(db, "users", uid, collectionName, docId);
+    const docRef = doc(getFirebaseDb(), "users", uid, collectionName, docId);
     await deleteDoc(docRef);
   } catch (err) {
     console.error(`Error in deleteDocument inside ${collectionName}:`, err);
@@ -245,7 +245,7 @@ export async function getDocument(
   docId: string
 ) {
   try {
-    const docRef = doc(db, "users", uid, collectionName, docId);
+    const docRef = doc(getFirebaseDb(), "users", uid, collectionName, docId);
     const docSnap = await getDoc(docRef);
     if (docSnap.exists()) {
       return normalizeDocumentDates({ id: docSnap.id, ...docSnap.data() });
@@ -320,7 +320,7 @@ export function onSnapshotListener(
 // ─── Get User Profile ────────────────────────────────────
 export async function getUserProfile(uid: string) {
   try {
-    const docRef = doc(db, "users", uid, "profile", "data");
+    const docRef = doc(getFirebaseDb(), "users", uid, "profile", "data");
     const docSnap = await getDoc(docRef);
     if (docSnap.exists()) {
       return normalizeDocumentDates(docSnap.data());
@@ -355,7 +355,7 @@ export async function setUserProfile(uid: string, data: DocumentData) {
   }
 
   try {
-    const docRef = doc(db, "users", uid, "profile", "data");
+    const docRef = doc(getFirebaseDb(), "users", uid, "profile", "data");
     await setDoc(docRef, { ...sanitizedData, updatedAt: Timestamp.now() }, { merge: true });
   } catch (err) {
     console.error("Error in setUserProfile:", err);
@@ -366,7 +366,7 @@ export async function setUserProfile(uid: string, data: DocumentData) {
 // ─── Check Username Availability ─────────────────────────
 export async function isUsernameAvailable(username: string): Promise<boolean> {
   try {
-    const docRef = doc(db, "usernames", username.toLowerCase());
+    const docRef = doc(getFirebaseDb(), "usernames", username.toLowerCase());
     const docSnap = await getDoc(docRef);
     return !docSnap.exists();
   } catch (err) {
@@ -378,7 +378,7 @@ export async function isUsernameAvailable(username: string): Promise<boolean> {
 // ─── Reserve Username ────────────────────────────────────
 export async function reserveUsername(username: string, uid: string) {
   try {
-    const docRef = doc(db, "usernames", username.toLowerCase());
+    const docRef = doc(getFirebaseDb(), "usernames", username.toLowerCase());
     await setDoc(docRef, { uid, createdAt: Timestamp.now() });
   } catch (err) {
     console.error("Error in reserveUsername:", err);
@@ -389,7 +389,7 @@ export async function reserveUsername(username: string, uid: string) {
 // ─── Release Username ────────────────────────────────────
 export async function releaseUsername(username: string) {
   try {
-    const docRef = doc(db, "usernames", username.toLowerCase());
+    const docRef = doc(getFirebaseDb(), "usernames", username.toLowerCase());
     await deleteDoc(docRef);
   } catch (err) {
     console.error("Error in releaseUsername:", err);
@@ -473,8 +473,9 @@ export async function adjustWalletBalance(
   }
 
   try {
-    const walletRef = doc(db, "users", uid, "wallets", walletId);
-    await runTransaction(db, async (tx) => {
+    const dbInstance = getFirebaseDb();
+    const walletRef = doc(dbInstance, "users", uid, "wallets", walletId);
+    await runTransaction(dbInstance, async (tx) => {
       const snap = await tx.get(walletRef);
       if (!snap.exists()) return;
       const current = Number(snap.data().currentBalance || 0);
@@ -509,12 +510,13 @@ export async function executeWalletTransfer(
     throw new Error("Transfer amount must be positive.");
   }
 
+  const dbInstance = getFirebaseDb();
   const linkedTransferId = `tr_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-  const transferRef = doc(collection(db, "users", uid, "transfers"));
-  const fromRef = doc(db, "users", uid, "wallets", params.fromWalletId);
-  const toRef = doc(db, "users", uid, "wallets", params.toWalletId);
+  const transferRef = doc(collection(dbInstance, "users", uid, "transfers"));
+  const fromRef = doc(dbInstance, "users", uid, "wallets", params.fromWalletId);
+  const toRef = doc(dbInstance, "users", uid, "wallets", params.toWalletId);
 
-  await runTransaction(db, async (tx) => {
+  await runTransaction(dbInstance, async (tx) => {
     const fromSnap = await tx.get(fromRef);
     const toSnap = await tx.get(toRef);
     if (!fromSnap.exists() || !toSnap.exists()) {

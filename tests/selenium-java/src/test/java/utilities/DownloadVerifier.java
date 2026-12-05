@@ -6,6 +6,10 @@ import org.apache.commons.csv.CSVRecord;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.text.PDFTextStripper;
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellType;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.openqa.selenium.support.ui.FluentWait;
@@ -87,6 +91,28 @@ public class DownloadVerifier {
                 names.add(wb.getSheetName(i));
             }
             return names;
+        }
+    }
+
+    public static String getExcelSheetText(File xlsxFile, String sheetName) throws IOException {
+        try (FileInputStream fis = new FileInputStream(xlsxFile);
+             Workbook wb = new XSSFWorkbook(fis)) {
+            Sheet sheet = wb.getSheet(sheetName);
+            if (sheet == null) return "";
+            StringBuilder sb = new StringBuilder();
+            for (Row row : sheet) {
+                for (Cell cell : row) {
+                    if (cell.getCellType() == CellType.NUMERIC) {
+                        sb.append(cell.getNumericCellValue()).append(" | ");
+                    } else if (cell.getCellType() == CellType.FORMULA) {
+                        sb.append("=").append(cell.getCellFormula()).append(" | ");
+                    } else {
+                        sb.append(cell.toString()).append(" | ");
+                    }
+                }
+                sb.append("\n");
+            }
+            return sb.toString();
         }
     }
 

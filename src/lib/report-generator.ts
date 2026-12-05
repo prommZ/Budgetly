@@ -602,11 +602,20 @@ export function buildExcelWorkbook(data: ReportExportPayload): XLSX.WorkBook {
   const agg = buildModuleAggregates(data);
   const currency = data.currency || "INR";
 
-  const finalizeSheet = (aoa: (string | number | { f: string })[][], name: string, colWidths: number[]) => {
+  const finalizeSheet = (
+    aoa: (string | number | { f: string })[][],
+    name: string,
+    colWidths: number[],
+    options?: { enableFilter?: boolean }
+  ) => {
     const ws = XLSX.utils.aoa_to_sheet(aoa);
     ws["!cols"] = colWidths.map((wch) => ({ wch }));
     if (aoa.length > 1 && aoa[0].length > 1) {
       ws["!freeze"] = { xSplit: 0, ySplit: 1 };
+      (ws as Record<string, unknown>)["!views"] = [{ state: "frozen", ySplit: 1 }];
+      if (options?.enableFilter && ws["!ref"]) {
+        ws["!autofilter"] = { ref: ws["!ref"] };
+      }
     }
     XLSX.utils.book_append_sheet(wb, ws, name.slice(0, 31));
   };
@@ -656,7 +665,7 @@ export function buildExcelWorkbook(data: ReportExportPayload): XLSX.WorkBook {
   if (data.incomes.length > 0) {
     incRows.push(["TOTAL", "", "", "", "", { f: `SUM(F2:F${data.incomes.length + 1})` }, ""]);
   }
-  finalizeSheet(incRows, "Income", [18, 22, 16, 18, 10, 16, 36]);
+  finalizeSheet(incRows, "Income", [18, 22, 16, 18, 10, 16, 36], { enableFilter: true });
 
   // 3. Expenses
   const expRows: (string | number | { f: string })[][] = [
@@ -675,7 +684,7 @@ export function buildExcelWorkbook(data: ReportExportPayload): XLSX.WorkBook {
   if (data.expenses.length > 0) {
     expRows.push(["TOTAL", "", "", "", "", "", { f: `SUM(G2:G${data.expenses.length + 1})` }, ""]);
   }
-  finalizeSheet(expRows, "Expenses", [18, 22, 14, 18, 18, 10, 16, 34]);
+  finalizeSheet(expRows, "Expenses", [18, 22, 14, 18, 18, 10, 16, 34], { enableFilter: true });
 
   // 4. Monthly Trends
   finalizeSheet(
@@ -759,7 +768,8 @@ export function buildExcelWorkbook(data: ReportExportPayload): XLSX.WorkBook {
       ]),
     ],
     "Transactions",
-    [18, 22, 10, 18, 18, 18, 36]
+    [18, 22, 10, 18, 18, 18, 36],
+    { enableFilter: true }
   );
 
   // 8. Wallets
@@ -1109,7 +1119,109 @@ export function buildPDFDocument(data: ReportExportPayload): jsPDF {
   };
 
   renderBreakdownSection("2. INCOME ANALYSIS", data.incomeBreakdown, emeraldColor);
+  if (data.incomes.length > 0) {
+    ensureSpace(14);
+    const highestInc = data.incomes.reduce((best, cur) => (cur.amount > best.amount ? cur : best), data.incomes[0]);
+    const avgInc = roundAmount(data.summary.totalIncome / data.incomes.length);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8.5);
+    doc.setTextColor(mutedText[0], mutedText[1], mutedText[2]);
+    doc.text(
+      `Income Entries: ${data.incomes.length}  |  Avg Entry: INR ${formatIndianNumber(avgInc)}  |  Highest: ${highestInc.source} (INR ${formatIndianNumber(highestInc.amount)})`,
+      14,
+      currentY
+    );
+    currentY += 7;
+  }
+
   renderBreakdownSection("3. EXPENSE ANALYSIS", data.expenseBreakdown, primaryColor);
+  if (data.expenses.length > 0) {
+    ensureSpace(14);
+    const highestExp = data.expenses.reduce((best, cur) => (cur.amount > best.amount ? cur : best), data.expenses[0]);
+    const periodDays = Math.max(
+      1,
+      Math.round((data.endDateInclusive.getTime() - data.startDate.getTime()) / (1000 * 60 * 60 * 24)) + 1
+    );
+    const avgDailySpend = roundAmount(data.summary.totalExpenses / periodDays);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8.5);
+    doc.setTextColor(mutedText[0], mutedText[1], mutedText[2]);
+    doc.text(
+      `Expense Entries: ${data.expenses.length}  |  Avg Daily Spend: INR ${formatIndianNumber(avgDailySpend)}  |  Highest: ${highestExp.category} (INR ${formatIndianNumber(highestExp.amount)})`,
+      14,
+      currentY
+    );
+    currentY += 8;
+  }
+
+  // Vector Financial Charts: Expense Category Distribution + Monthly Cashflow
+  if (data.expenseBreakdown.length > 0) {
+    const topCats = data.expenseBreakdown.slice(0, 6);
+    ensureSpace(14 + topCats.length * 7.5);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(9.5);
+    doc.setTextColor(darkText[0], darkText[1], darkText[2]);
+    doc.text("EXPENSE CATEGORY DISTRIBUTION CHART", 14, currentY);
+    currentY += 5;
+
+    const maxCatAmt = Math.max(1, ...topCats.map((c) => c.amount));
+    for (const cat of topCats) {
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(8);
+      doc.setTextColor(darkText[0], darkText[1], darkText[2]);
+      doc.text(cat.label.slice(0, 18), 14, currentY + 3.2);
+      doc.setFillColor(236, 236, 240);
+      doc.rect(54, currentY, 100, 4, "F");
+      const barW = Math.max(2, (cat.amount / maxCatAmt) * 100);
+      doc.setFillColor(primaryColor[0], primaryColor[1], primaryColor[2]);
+      doc.rect(54, currentY, barW, 4, "F");
+      doc.setTextColor(mutedText[0], mutedText[1], mutedText[2]);
+      doc.text(`${cat.percentage}%`, 158, currentY + 3.2);
+      drawPdfCurrency(doc, cat.amount, 196, currentY + 3.2, { align: "right", color: darkText });
+      currentY += 6.5;
+    }
+    currentY += 4;
+  }
+
+  if (data.monthlyComparison && data.monthlyComparison.length > 0) {
+    const series = data.monthlyComparison.slice(-6);
+    ensureSpace(50);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(9.5);
+    doc.setTextColor(darkText[0], darkText[1], darkText[2]);
+    doc.text("MONTHLY INCOME VS EXPENSES CHART", 14, currentY);
+    currentY += 5;
+
+    const chartX = 18;
+    const chartY = currentY;
+    const chartW = 174;
+    const chartH = 30;
+    doc.setFillColor(250, 250, 252);
+    doc.setDrawColor(228, 228, 231);
+    doc.rect(chartX, chartY, chartW, chartH, "FD");
+
+    const maxVal = Math.max(1, ...series.flatMap((m) => [m.Income, m.Expenses]));
+    const slotW = chartW / series.length;
+    const barW = Math.min(10, slotW * 0.28);
+
+    series.forEach((m, idx) => {
+      const centerX = chartX + slotW * (idx + 0.5);
+      const incH = Math.max(1, (m.Income / maxVal) * (chartH - 6));
+      const expH = Math.max(1, (m.Expenses / maxVal) * (chartH - 6));
+
+      doc.setFillColor(emeraldColor[0], emeraldColor[1], emeraldColor[2]);
+      doc.rect(centerX - barW - 1, chartY + chartH - incH, barW, incH, "F");
+      doc.setFillColor(primaryColor[0], primaryColor[1], primaryColor[2]);
+      doc.rect(centerX + 1, chartY + chartH - expH, barW, expH, "F");
+
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(7.5);
+      doc.setTextColor(mutedText[0], mutedText[1], mutedText[2]);
+      doc.text(m.month.slice(0, 8), centerX, chartY + chartH + 4, { align: "center" });
+    });
+
+    currentY = chartY + chartH + 10;
+  }
 
   // 4. Budget Allocation & Utilization
   ensureSpace(22);
@@ -1221,6 +1333,170 @@ export function buildPDFDocument(data: ReportExportPayload): jsPDF {
     currentY += 6;
   }
   currentY += 4;
+
+  // Detailed sub-tables for active Wealth & Obligation records
+  const renderSubTable = (
+    heading: string,
+    headers: { label: string; x: number; align?: "left" | "right" }[],
+    rows: { cells: { text: string; amount?: number; color?: [number, number, number] }[] }[]
+  ) => {
+    if (rows.length === 0) return;
+    ensureSpace(18);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(9);
+    doc.setTextColor(darkText[0], darkText[1], darkText[2]);
+    doc.text(heading, 14, currentY);
+    currentY += 4.5;
+
+    const drawHdr = () => {
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(7.5);
+      doc.setTextColor(mutedText[0], mutedText[1], mutedText[2]);
+      headers.forEach((h) => doc.text(h.label, h.x, currentY, h.align ? { align: h.align } : undefined));
+      currentY += 1.8;
+      doc.setDrawColor(225, 225, 230);
+      doc.line(14, currentY, 196, currentY);
+      currentY += 4.2;
+    };
+    drawHdr();
+
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7.8);
+    for (const r of rows) {
+      if (currentY + 6 > pageBottomY) {
+        doc.addPage();
+        drawHeaderBanner(true);
+        currentY = 24;
+        drawHdr();
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(7.8);
+      }
+      r.cells.forEach((cell, idx) => {
+        const hdr = headers[idx];
+        if (cell.amount !== undefined) {
+          drawPdfCurrency(doc, cell.amount, hdr.x, currentY, {
+            align: hdr.align || "left",
+            color: cell.color || darkText,
+          });
+        } else {
+          doc.setTextColor(...(cell.color || darkText));
+          doc.text(cell.text, hdr.x, currentY, hdr.align ? { align: hdr.align } : undefined);
+        }
+      });
+      currentY += 5;
+    }
+    currentY += 3;
+  };
+
+  renderSubTable(
+    "Wallet Balances",
+    [
+      { label: "Wallet", x: 14 },
+      { label: "Type", x: 78 },
+      { label: "Opening", x: 142, align: "right" },
+      { label: "Current Balance", x: 196, align: "right" },
+    ],
+    agg.activeWallets.map((w) => ({
+      cells: [
+        { text: w.name.slice(0, 26) },
+        { text: w.type },
+        { text: "", amount: Number(w.startingBalance) || 0 },
+        { text: "", amount: Number(w.currentBalance) || 0, color: emeraldColor },
+      ],
+    }))
+  );
+
+  renderSubTable(
+    "Debt Obligations",
+    [
+      { label: "Debt", x: 14 },
+      { label: "Lender", x: 70 },
+      { label: "Principal", x: 132, align: "right" },
+      { label: "Repaid", x: 164, align: "right" },
+      { label: "Outstanding", x: 196, align: "right" },
+    ],
+    agg.debtDetails.map(({ debt, calc }) => ({
+      cells: [
+        { text: debt.debtName.slice(0, 24) },
+        { text: debt.personName.slice(0, 20) },
+        { text: "", amount: calc.principal },
+        { text: "", amount: calc.totalRepaid, color: emeraldColor },
+        { text: "", amount: calc.outstandingBalance, color: primaryColor },
+      ],
+    }))
+  );
+
+  renderSubTable(
+    "Lending Receivables",
+    [
+      { label: "Title", x: 14 },
+      { label: "Borrower", x: 72 },
+      { label: "Lent", x: 132, align: "right" },
+      { label: "Recovered", x: 164, align: "right" },
+      { label: "Receivable", x: 196, align: "right" },
+    ],
+    agg.lendDetails.map(({ lend, calc }) => ({
+      cells: [
+        { text: lend.lendName.slice(0, 24) },
+        { text: lend.personName.slice(0, 20) },
+        { text: "", amount: calc.principal },
+        { text: "", amount: calc.totalPaid, color: emeraldColor },
+        { text: "", amount: calc.outstandingBalance },
+      ],
+    }))
+  );
+
+  renderSubTable(
+    "Investment Portfolio Holdings",
+    [
+      { label: "Asset", x: 14 },
+      { label: "Category", x: 76 },
+      { label: "Invested", x: 136, align: "right" },
+      { label: "Current Value", x: 172, align: "right" },
+      { label: "Return", x: 196, align: "right" },
+    ],
+    (data.assets || []).map((a) => {
+      const gain = roundAmount(a.currentValue - a.investmentAmount);
+      const pct = a.investmentAmount > 0 ? Math.round((gain / a.investmentAmount) * 1000) / 10 : 0;
+      return {
+        cells: [
+          { text: a.assetName.slice(0, 26) },
+          { text: a.category.slice(0, 16) },
+          { text: "", amount: a.investmentAmount },
+          { text: "", amount: a.currentValue, color: emeraldColor },
+          { text: `${pct >= 0 ? "+" : ""}${pct}%`, color: pct >= 0 ? emeraldColor : primaryColor },
+        ],
+      };
+    })
+  );
+
+  renderSubTable(
+    "Subscriptions & Savings Goals",
+    [
+      { label: "Item", x: 14 },
+      { label: "Type / Cycle", x: 82 },
+      { label: "Status", x: 130 },
+      { label: "Amount / Saved", x: 196, align: "right" },
+    ],
+    [
+      ...(data.subscriptions || []).map((s) => ({
+        cells: [
+          { text: s.name.slice(0, 28) },
+          { text: `Sub (${s.billingCycle})` },
+          { text: s.status },
+          { text: "", amount: s.amount },
+        ],
+      })),
+      ...agg.goals.map((g) => ({
+        cells: [
+          { text: g.name.slice(0, 28) },
+          { text: `Goal (Target INR ${formatIndianNumber(g.targetAmount)})` },
+          { text: g.status },
+          { text: "", amount: g.currentSavedAmount, color: emeraldColor },
+        ],
+      })),
+    ]
+  );
 
   // 6. Calculated Financial Insights
   ensureSpace(26);

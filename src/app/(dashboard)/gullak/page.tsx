@@ -20,7 +20,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Calendar } from "@/components/ui/calendar";
 import { ListSkeleton } from "@/components/shared/loading-skeleton";
 import { EmailAuthProvider, reauthenticateWithCredential } from "firebase/auth";
-import { auth } from "@/lib/firebase/config";
+import { getFirebaseAuth } from "@/lib/firebase/config";
 import {
   Dialog,
   DialogContent,
@@ -514,7 +514,7 @@ function GullakContent() {
       }
       setSubmitting(true);
       try {
-        const currentUser = auth.currentUser;
+        const currentUser = getFirebaseAuth().currentUser;
         if (!currentUser || !currentUser.email) {
           toast.error("Active auth session not found.");
           setSubmitting(false);

@@ -56,7 +56,7 @@ import {
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
-import { format, differenceInDays, addDays, addWeeks, addMonths, addYears, isAfter, isBefore } from "date-fns";
+import { format, differenceInDays, isAfter } from "date-fns";
 import { Timestamp } from "firebase/firestore";
 
 function DebtsContent() {

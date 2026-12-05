@@ -15,6 +15,10 @@ public class CalendarPage extends BasePage {
     }
 
     public boolean hasCalendarGrid() {
-        return !driver.findElements(By.cssSelector("main")).isEmpty() && bodyContains("Sun");
+        wait.waitForPageReady();
+        String body = driver.findElement(By.tagName("body")).getText();
+        return !driver.findElements(By.cssSelector("main")).isEmpty()
+                && body != null
+                && body.toLowerCase().contains("sun");
     }
 }

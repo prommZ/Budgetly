@@ -7,11 +7,14 @@ import org.openqa.selenium.chrome.ChromeOptions;
 import org.openqa.selenium.firefox.FirefoxDriver;
 import org.openqa.selenium.firefox.FirefoxOptions;
 import org.openqa.selenium.firefox.FirefoxProfile;
+import org.openqa.selenium.logging.LogType;
+import org.openqa.selenium.logging.LoggingPreferences;
 import utilities.ConfigReader;
 
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.logging.Level;
 
 public class DriverFactory {
 
@@ -51,13 +54,25 @@ public class DriverFactory {
             Map<String, Object> prefs = new HashMap<>();
             prefs.put("download.default_directory", downloadDir.toAbsolutePath().toString());
             prefs.put("download.prompt_for_download", false);
+            prefs.put("download.directory_upgrade", true);
+            prefs.put("safebrowsing.enabled", true);
             prefs.put("plugins.always_open_pdf_externally", true);
             options.setExperimentalOption("prefs", prefs);
+            LoggingPreferences logPrefs = new LoggingPreferences();
+            logPrefs.enable(LogType.BROWSER, Level.ALL);
+            options.setCapability("goog:loggingPrefs", logPrefs);
             options.addArguments("--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu", "--window-size=1440,900");
             if (headless) {
                 options.addArguments("--headless=new");
             }
             driver = new ChromeDriver(options);
+            try {
+                Map<String, Object> cdpParams = new HashMap<>();
+                cdpParams.put("behavior", "allow");
+                cdpParams.put("downloadPath", downloadDir.toAbsolutePath().toString());
+                ((ChromeDriver) driver).executeCdpCommand("Browser.setDownloadBehavior", cdpParams);
+            } catch (Exception ignored) {
+            }
         }
 
         driver.manage().window().setSize(new Dimension(Viewport.DESKTOP.width, Viewport.DESKTOP.height));

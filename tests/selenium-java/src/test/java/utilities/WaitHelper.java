@@ -50,6 +50,21 @@ public class WaitHelper {
                 });
     }
 
+    public void waitForCurrencyNonZero(By locator) {
+        wait.ignoring(StaleElementReferenceException.class)
+                .until(d -> {
+                    String txt = d.findElement(locator).getText();
+                    if (txt == null) return false;
+                    String digits = txt.replaceAll("[^0-9.]", "");
+                    if (digits.isEmpty()) return false;
+                    try {
+                        return Double.parseDouble(digits) > 0;
+                    } catch (NumberFormatException e) {
+                        return false;
+                    }
+                });
+    }
+
     public void waitForBodyContains(String text) {
         wait.until(d -> {
             String body = d.findElement(By.tagName("body")).getText();

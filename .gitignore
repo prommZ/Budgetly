@@ -15,7 +15,12 @@
 
 # next.js
 /.next/
+/.next-e2e/
 /out/
+
+# selenium qa artifacts
+/tests/selenium-java/target/
+/tests/selenium-java/screenshots/
 
 # production
 /build

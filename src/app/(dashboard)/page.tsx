@@ -140,10 +140,23 @@ function DashboardContent() {
   useEffect(() => {
     if (!user) return;
 
+    let expensesLoaded = false;
+    let incomesLoaded = false;
+    let budgetsLoaded = false;
+    const maybeClearLoading = () => {
+      if (expensesLoaded && incomesLoaded && budgetsLoaded) {
+        setLoading(false);
+      }
+    };
+
     const unsubExpenses = onSnapshotListener(
       user.uid,
       "expenses",
-      (docs) => setSixMonthExpenses(docs as Expense[]),
+      (docs) => {
+        setSixMonthExpenses(docs as Expense[]);
+        expensesLoaded = true;
+        maybeClearLoading();
+      },
       [
         where("date", ">=", sixMonthBounds.startTimestamp),
         where("date", "<", sixMonthBounds.endTimestamp),
@@ -154,7 +167,11 @@ function DashboardContent() {
     const unsubIncomes = onSnapshotListener(
       user.uid,
       "income",
-      (docs) => setSixMonthIncomes(docs as Income[]),
+      (docs) => {
+        setSixMonthIncomes(docs as Income[]);
+        incomesLoaded = true;
+        maybeClearLoading();
+      },
       [
         where("date", ">=", sixMonthBounds.startTimestamp),
         where("date", "<", sixMonthBounds.endTimestamp),
@@ -170,6 +187,8 @@ function DashboardContent() {
           (b) => b.month === currentMonth.monthKey
         );
         setCurrentMonthBudgets(currentOnly);
+        budgetsLoaded = true;
+        maybeClearLoading();
       },
       [where("month", "==", currentMonth.monthKey)]
     );
@@ -224,7 +243,7 @@ function DashboardContent() {
       setSnapshots(d as FinancialSnapshot[])
     );
 
-    const timer = setTimeout(() => setLoading(false), 800);
+    const timer = setTimeout(() => setLoading(false), 4000);
 
     return () => {
       unsubExpenses();

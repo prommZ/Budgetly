@@ -26,7 +26,7 @@
   },
   "newIncome": {
     "amount": 8500,
-    "source": "freelance",
+    "source": "freelancing",
     "notes": "Selenium E2E Income Item"
   },
   "newBudget": {

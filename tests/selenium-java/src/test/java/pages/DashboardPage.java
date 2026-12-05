@@ -27,12 +27,12 @@ public class DashboardPage extends BasePage {
     }
 
     public String getMonthlyIncomeText() {
-        wait.waitForTextNonEmpty(MONTHLY_INCOME_KPI);
+        wait.waitForCurrencyNonZero(MONTHLY_INCOME_KPI);
         return getText(MONTHLY_INCOME_KPI);
     }
 
     public String getMonthlyExpensesText() {
-        wait.waitForTextNonEmpty(MONTHLY_EXPENSES_KPI);
+        wait.waitForCurrencyNonZero(MONTHLY_EXPENSES_KPI);
         return getText(MONTHLY_EXPENSES_KPI);
     }
 

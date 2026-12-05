@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useForm, Controller } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { incomeSchema, IncomeFormData } from "@/lib/validators/income";
@@ -72,6 +72,7 @@ export function IncomeForm({
   const { user, profile } = useAuthStore();
   const baseCurrency = (profile?.preferences?.currency || "INR").toUpperCase();
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const [wallets, setWallets] = useState<Wallet[]>([]);
   const [attachment, setAttachment] = useState<AttachmentMeta | null>(null);
   const [manualRate, setManualRate] = useState("");
@@ -161,7 +162,8 @@ export function IncomeForm({
   }, [open, initialData, setValue, reset, baseCurrency]);
 
   const onSubmit = async (values: IncomeFormData) => {
-    if (!user) return;
+    if (!user || submittingRef.current) return;
+    submittingRef.current = true;
     setSubmitting(true);
 
     try {
@@ -245,6 +247,7 @@ export function IncomeForm({
       console.error(error);
       toast.error("Failed to save income. Please try again.");
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };

@@ -161,7 +161,7 @@ async function seedPrimaryUser(uid) {
     currency: "INR",
     originalAmount: 15000,
     conversionRateUsed: 1,
-    source: "freelance",
+    source: "freelancing",
     walletId: "wallet_hdfc",
     walletName: "HDFC Salary",
     paymentMethod: "UPI",
@@ -374,13 +374,18 @@ async function seedPrimaryUser(uid) {
     createdAt: now,
   });
   await setDoc(doc(db, "users", uid, "split_expenses", "sexp_wifi"), {
+    userId: uid,
     groupId: "grp_flat402",
     title: "Electricity Bill",
     totalAmount: 2400,
+    category: "utilities",
     paidByParticipantId: "self",
     splitMethod: "equal",
-    participants: ["self", "p_rahul"],
-    shares: { self: 1200, p_rahul: 1200 },
+    shares: [
+      { participantId: "self", participantName: "Aarav QA", amount: 1200 },
+      { participantId: "p_rahul", participantName: "Rahul", amount: 1200 },
+    ],
+    userShareAmount: 1200,
     date: istTimestamp(year, monthNumber, 3, 16),
     createdAt: now,
   });

@@ -6,6 +6,9 @@ import org.junit.jupiter.api.extension.ExtensionContext;
 import org.openqa.selenium.OutputType;
 import org.openqa.selenium.TakesScreenshot;
 import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.logging.LogEntries;
+import org.openqa.selenium.logging.LogEntry;
+import org.openqa.selenium.logging.LogType;
 
 import java.io.File;
 import java.io.IOException;
@@ -37,11 +40,14 @@ public class ReportGeneratorListener implements AfterTestExecutionCallback, Afte
         String cls = context.getTestClass().map(Class::getSimpleName).orElse("Unknown");
         if (cause != null) {
             String screenshotPath = captureFailureScreenshot(context);
+            String browserLogs = captureBrowserLogs();
+            String msg = (cause.getMessage() != null ? cause.getMessage() : cause.getClass().getSimpleName())
+                    + (browserLogs.isEmpty() ? "" : "\n--- BROWSER CONSOLE ---\n" + browserLogs);
             RECORDS.add(new TestRecord(
                     cls,
                     context.getDisplayName(),
                     "FAILED",
-                    cause.getMessage() != null ? cause.getMessage() : cause.getClass().getSimpleName(),
+                    msg,
                     screenshotPath
             ));
         } else {
@@ -56,6 +62,21 @@ public class ReportGeneratorListener implements AfterTestExecutionCallback, Afte
         try {
             writeHtmlReport();
         } catch (IOException ignored) {
+        }
+    }
+
+    private String captureBrowserLogs() {
+        try {
+            WebDriver driver = driverSupplier.get();
+            if (driver == null) return "";
+            LogEntries entries = driver.manage().logs().get(LogType.BROWSER);
+            StringBuilder sb = new StringBuilder();
+            for (LogEntry entry : entries) {
+                sb.append("[").append(entry.getLevel()).append("] ").append(entry.getMessage()).append("\n");
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return "";
         }
     }
 

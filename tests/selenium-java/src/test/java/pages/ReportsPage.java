@@ -11,6 +11,7 @@ public class ReportsPage extends BasePage {
     private static final By KPI_EXPENSES = By.cssSelector("[data-testid='report-kpi-expenses']");
     private static final By KPI_SAVINGS = By.cssSelector("[data-testid='report-kpi-savings']");
     private static final By KPI_BUDGET_ALLOCATED = By.cssSelector("[data-testid='report-kpi-budget-allocated']");
+    private static final By STATEMENT_HEADING = By.xpath("//*[contains(text(),'Financial Statement') and contains(text(),'—')]");
 
     public ReportsPage(WebDriver driver) {
         super(driver);
@@ -19,15 +20,32 @@ public class ReportsPage extends BasePage {
     public ReportsPage open() {
         navigateToPath("/reports");
         wait.waitForVisible(EXPORT_PDF_BTN);
+        wait.waitForTextNonEmpty(KPI_INCOME);
         return this;
     }
 
     public void selectPreset(String presetId) {
+        String prevHeading = "";
+        var headings = driver.findElements(STATEMENT_HEADING);
+        if (!headings.isEmpty()) {
+            prevHeading = headings.get(0).getText();
+        }
         click(By.cssSelector("[data-testid='report-preset-" + presetId + "']"));
+        if (!"this-month".equals(presetId) && !prevHeading.isBlank()) {
+            final String oldLabel = prevHeading;
+            new org.openqa.selenium.support.ui.WebDriverWait(driver, java.time.Duration.ofSeconds(10))
+                    .until(d -> {
+                        var els = d.findElements(STATEMENT_HEADING);
+                        if (els.isEmpty()) return false;
+                        String cur = els.get(0).getText();
+                        return cur != null && !cur.equals(oldLabel);
+                    });
+        }
+        wait.waitForTextNonEmpty(KPI_INCOME);
     }
 
     public String getIncomeKpiText() {
-        wait.waitForTextNonEmpty(KPI_INCOME);
+        wait.waitForCurrencyNonZero(KPI_INCOME);
         return getText(KPI_INCOME);
     }
 

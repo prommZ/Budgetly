@@ -2,6 +2,7 @@ package pages;
 
 import org.openqa.selenium.By;
 import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.WebElement;
 
 public class ExpensesPage extends BasePage {
     private static final By ADD_BTN = By.cssSelector("[data-testid='expenses-add-btn']");

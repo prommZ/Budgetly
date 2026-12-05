@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useAuthStore } from "@/stores/auth-store";
 import { onSnapshotListener, orderBy, where } from "@/lib/firebase/firestore";
 import { DEFAULT_ESSENTIAL_CATEGORIES, EXPENSE_CATEGORIES } from "@/lib/constants";
-import { getISTLastNMonthsBounds, isWithinISTBounds } from "@/lib/date-utils";
+import { getISTLastNMonthsBounds, getISTMonthKeyFromDate, isWithinISTBounds } from "@/lib/date-utils";
 import { useCurrentISTMonth } from "@/hooks/use-current-month";
 import { formatCurrency } from "@/lib/utils";
 import { roundAmount } from "@/lib/money";
@@ -98,10 +98,9 @@ export default function EmergencyFundPage() {
     const activeMonthsWithData = Math.max(
       1,
       new Set(
-        expenses.map((e) => {
-          const d = e.date?.toDate ? e.date.toDate() : new Date();
-          return `${d.getFullYear()}-${d.getMonth()}`;
-        })
+        expenses
+          .map((e) => getISTMonthKeyFromDate(e.date))
+          .filter((k): k is string => Boolean(k))
       ).size
     );
     const totalEssential = essentialExpenses.reduce((s, e) => s + (Number(e.amount) || 0), 0);

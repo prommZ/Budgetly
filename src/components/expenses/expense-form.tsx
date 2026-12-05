@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useForm, Controller } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { expenseSchema, ExpenseFormData } from "@/lib/validators/expense";
@@ -84,6 +84,7 @@ export function ExpenseForm({
   const { user, profile } = useAuthStore();
   const baseCurrency = (profile?.preferences?.currency || "INR").toUpperCase();
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const [wallets, setWallets] = useState<Wallet[]>([]);
   const [attachment, setAttachment] = useState<AttachmentMeta | null>(null);
   const [manualRate, setManualRate] = useState("");
@@ -176,7 +177,8 @@ export function ExpenseForm({
   }, [open, initialData, setValue, reset, baseCurrency]);
 
   const onSubmit = async (values: ExpenseFormData) => {
-    if (!user) return;
+    if (!user || submittingRef.current) return;
+    submittingRef.current = true;
     setSubmitting(true);
 
     try {
@@ -321,6 +323,7 @@ export function ExpenseForm({
       console.error(error);
       toast.error("Failed to save expense. Please try again.");
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };

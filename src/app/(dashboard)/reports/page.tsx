@@ -183,6 +183,15 @@ export default function ReportsPage() {
   useEffect(() => {
     if (!user) return;
 
+    let expensesLoaded = false;
+    let incomesLoaded = false;
+    let budgetsLoaded = activePeriod.monthKeys.length === 0;
+    const markIfReady = () => {
+      if (expensesLoaded && incomesLoaded && budgetsLoaded) {
+        setLoadedPeriodKey(activePeriodKey);
+      }
+    };
+
     const unsubExpenses = onSnapshotListener(
       user.uid,
       "expenses",
@@ -191,7 +200,8 @@ export default function ReportsPage() {
           isWithinISTBounds(e.date, activePeriod.start, activePeriod.endExclusive)
         );
         setExpenses(filtered);
-        setLoadedPeriodKey(activePeriodKey);
+        expensesLoaded = true;
+        markIfReady();
       },
       [
         where("date", ">=", activePeriod.startTimestamp),
@@ -208,6 +218,8 @@ export default function ReportsPage() {
           isWithinISTBounds(i.date, activePeriod.start, activePeriod.endExclusive)
         );
         setIncomes(filtered);
+        incomesLoaded = true;
+        markIfReady();
       },
       [
         where("date", ">=", activePeriod.startTimestamp),
@@ -226,6 +238,8 @@ export default function ReportsPage() {
         (docs) => {
           const allowed = new Set(activePeriod.monthKeys);
           setBudgets((docs as Budget[]).filter((b) => allowed.has(b.month)));
+          budgetsLoaded = true;
+          markIfReady();
         },
         [where("month", "in", activePeriod.monthKeys)]
       );
@@ -240,7 +254,11 @@ export default function ReportsPage() {
           ])) as Budget[];
           results.push(...docs);
         }
-        if (active) setBudgets(results);
+        if (active) {
+          setBudgets(results);
+          budgetsLoaded = true;
+          markIfReady();
+        }
       })();
     }
 
@@ -483,6 +501,7 @@ export default function ReportsPage() {
 
             <Badge
               variant="outline"
+              data-testid="report-period-badge"
               className="rounded-xl px-3 py-1.5 text-xs font-semibold border-primary/25 bg-primary/10 text-primary flex items-center gap-1.5"
             >
               <CalendarIcon className="h-3.5 w-3.5" />

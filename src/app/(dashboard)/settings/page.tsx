@@ -9,7 +9,7 @@ import { getDocuments, setUserProfile } from "@/lib/firebase/firestore";
 import { SUPPORTED_CURRENCIES } from "@/lib/currency";
 import { updatePassword } from "firebase/auth";
 import { clearIndexedDbPersistence } from "firebase/firestore";
-import { db } from "@/lib/firebase/config";
+import { getFirebaseDb } from "@/lib/firebase/config";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -147,7 +147,7 @@ function SettingsInner() {
     setResettingCache(true);
     toast.info("Clearing offline database cache...");
     try {
-      await clearIndexedDbPersistence(db);
+      await clearIndexedDbPersistence(getFirebaseDb());
       toast.success("Cache cleared! Reloading the application...");
       setTimeout(() => {
         if (typeof window !== "undefined") {

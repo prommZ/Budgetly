@@ -197,3 +197,47 @@ src/
 └── types/                            # Global TypeScript Interfaces
     └── index.ts                      # Interfaces definition index
 ```
+
+---
+
+## Testing, QA Automation & Production Build Verification
+
+### 1. Unit, Financial Calculation & Build Checks
+```bash
+npm test                     # Vitest financial calculation, date, and report unit tests
+npm run lint                 # ESLint verification
+npx tsc --noEmit             # Strict TypeScript check
+npx next build --webpack     # Production build check (safe with lazy Firebase init)
+```
+
+### 2. Safe Local End-to-End Testing (Firebase Emulators + Java Selenium)
+All automated browser tests run strictly against the local Firebase Auth & Firestore Emulators (`budgetly-test` project) using deterministic synthetic QA accounts (`scripts/seed-emulator.mjs`). Production Firebase data is never touched.
+
+```bash
+# Run the full build + Firebase Emulator + seed + all 24 Java Selenium suites
+npm run test:selenium
+
+# Or run targeted suites via Maven Surefire:
+cd tests/selenium-java
+mvn test -Dtest=AuthenticationTest
+mvn test -Dtest=FinancialCalculationsTest
+mvn test -Dtest=ExpensesTest,IncomeTest,BudgetsTest
+mvn test -Dtest=ReportDownloadTest
+mvn test -Dtest=ResponsiveUITest
+mvn surefire-report:report
+```
+
+Reports and failure screenshots are written to:
+- `tests/selenium-java/test-results/selenium-report.html`
+- `tests/selenium-java/target/surefire-reports/`
+- `tests/selenium-java/screenshots/`
+
+### 3. GitHub Actions & Vercel Environment Variables
+Ensure the following client build variables are configured in **GitHub Repository Secrets** and **Vercel (Development, Preview, Production)**:
+- `NEXT_PUBLIC_FIREBASE_API_KEY`
+- `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN`
+- `NEXT_PUBLIC_FIREBASE_PROJECT_ID`
+- `NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET`
+- `NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID`
+- `NEXT_PUBLIC_FIREBASE_APP_ID`
+

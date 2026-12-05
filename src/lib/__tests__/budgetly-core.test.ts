@@ -613,4 +613,91 @@ describe("Debt, Lending, Portfolio, Gullak & Report Generators", () => {
     const pdfDoc = buildPDFDocument(payload);
     expect(pdfDoc.getNumberOfPages()).toBeGreaterThanOrEqual(2);
   });
+
+  it("excludes deleted/transfer transactions and prevents floating-point drift on decimal INR amounts", () => {
+    const expenses: Expense[] = [
+      {
+        id: "e1",
+        amount: 0.01,
+        category: "food",
+        date: ts("2026-12-01T10:00:00+05:30"),
+        notes: "Paise test 1",
+        createdAt: ts("2026-12-01T10:00:00+05:30"),
+      },
+      {
+        id: "e2",
+        amount: 0.5,
+        category: "food",
+        date: ts("2026-12-02T10:00:00+05:30"),
+        notes: "Paise test 2",
+        createdAt: ts("2026-12-02T10:00:00+05:30"),
+      },
+      {
+        id: "e3",
+        amount: 99.99,
+        category: "food",
+        date: ts("2026-12-03T10:00:00+05:30"),
+        notes: "Paise test 3",
+        createdAt: ts("2026-12-03T10:00:00+05:30"),
+      },
+      {
+        id: "e4",
+        amount: 1000.75,
+        category: "shopping",
+        date: ts("2026-12-04T10:00:00+05:30"),
+        notes: "Decimal shopping",
+        createdAt: ts("2026-12-04T10:00:00+05:30"),
+      },
+      {
+        id: "e_deleted",
+        amount: 5000,
+        category: "food",
+        date: ts("2026-12-04T12:00:00+05:30"),
+        notes: "Deleted item",
+        createdAt: ts("2026-12-04T12:00:00+05:30"),
+        isDeleted: true,
+      } as Expense & { isDeleted: boolean },
+      {
+        id: "e_transfer",
+        amount: 15000,
+        category: "other",
+        date: ts("2026-12-04T13:00:00+05:30"),
+        notes: "Internal transfer",
+        createdAt: ts("2026-12-04T13:00:00+05:30"),
+        isTransfer: true,
+      } as Expense & { isTransfer: boolean },
+    ];
+
+    const breakdown = calculateExpenseBreakdown(expenses);
+    expect(breakdown.total).toBe(1101.25);
+    expect(breakdown.byCategory.find((c) => c.key === "food")?.amount).toBe(100.5);
+  });
+
+  it("handles legacy object-mapped split shares in computeGroupBalances safely", () => {
+    const res = computeGroupBalances(
+      [
+        { id: "self", name: "User", isSelf: true },
+        { id: "p2", name: "Friend", isSelf: false },
+      ],
+      [
+        {
+          id: "legacy1",
+          groupId: "g1",
+          title: "WiFi",
+          totalAmount: 2400,
+          date: ts("2026-12-03T10:00:00+05:30"),
+          category: "utilities",
+          paidByParticipantId: "self",
+          splitMethod: "equal",
+          shares: { self: 1200, p2: 1200 } as unknown as [],
+          userShareAmount: 1200,
+          createdAt: ts("2026-12-03T10:00:00+05:30"),
+        },
+      ],
+      []
+    );
+    expect(res.netBalances.self).toBe(1200);
+    expect(res.netBalances.p2).toBe(-1200);
+    expect(res.simplifiedDebts[0]?.amount).toBe(1200);
+  });
 });

@@ -142,8 +142,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Authentication token required" }, { status: 401 });
   }
 
-  const firebaseApiKey = process.env.NEXT_PUBLIC_FIREBASE_API_KEY;
-  const projectId = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
+  const firebaseApiKey =
+    process.env.NEXT_PUBLIC_FIREBASE_API_KEY || (USE_EMULATORS ? "demo-budgetly-key" : undefined);
+  const projectId =
+    process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || (USE_EMULATORS ? "budgetly-test" : undefined);
   if (!firebaseApiKey || !projectId) {
     return NextResponse.json(
       { error: "Firebase project configuration is incomplete on server." },

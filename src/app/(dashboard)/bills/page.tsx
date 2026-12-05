@@ -41,6 +41,7 @@ import { PageHeader } from "@/components/shared/page-header";
 import { EmptyState } from "@/components/shared/empty-state";
 import { ListSkeleton } from "@/components/shared/loading-skeleton";
 import { AttachmentField } from "@/components/shared/attachment-field";
+import { ModuleExportButtons } from "@/components/shared/module-export-buttons";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -449,9 +450,35 @@ export default function BillsPage() {
         title="Bills & EMI Reminders"
         description="Track rent, utilities, credit cards, insurance, and loan EMIs with principal/interest schedules."
         action={
-          <Button onClick={openCreate} data-testid="bills-add-btn" className="rounded-xl bg-primary hover:bg-primary/95">
-            <Plus className="mr-2 h-4 w-4" /> Add Bill / EMI
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <ModuleExportButtons
+              testIdPrefix="bills"
+              buildTable={() => ({
+                title: "Bills & EMI Schedule",
+                subtitle: "Upcoming, overdue, and recurring payment obligations",
+                userName: user?.displayName || user?.email || "Budgetly User",
+                periodLabel: filterStatus === "all" ? "All Obligations" : `Filter: ${filterStatus}`,
+                summaryMetrics: [
+                  { label: "Overdue", value: `${totals.overdue}`, numericAmount: totals.overdue },
+                  { label: "Upcoming / Due", value: `${totals.dueSoon}`, numericAmount: totals.dueSoon },
+                  { label: "Total Records", value: `${filteredBills.length}` },
+                ],
+                headers: ["Bill / EMI", "Type", "Due Date (IST)", "Frequency", "Amount (INR)", "Status"],
+                rows: filteredBills.map((b) => [
+                  b.billName,
+                  b.isEmi ? "EMI" : "Bill",
+                  formatSafeDate(b.dueDate, "yyyy-MM-dd"),
+                  b.frequency,
+                  b.amount,
+                  b.liveStatus,
+                ]),
+                filenamePrefix: "budgetly_bills_emis",
+              })}
+            />
+            <Button onClick={openCreate} data-testid="bills-add-btn" className="rounded-xl bg-primary hover:bg-primary/95">
+              <Plus className="mr-2 h-4 w-4" /> Add Bill / EMI
+            </Button>
+          </div>
         }
       />
 

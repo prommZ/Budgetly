@@ -1,6 +1,17 @@
 import { Budget, Expense, ExpenseCategory, Income } from "@/types";
 import { EXPENSE_CATEGORIES, INCOME_SOURCES } from "@/lib/constants";
 import { formatMonthKeyLabel, getISTMonthKeyFromDate } from "@/lib/date-utils";
+import { addAmounts, roundAmount, subtractAmounts, sumAmounts } from "@/lib/money";
+
+function isEligibleExpense(e: Expense): boolean {
+  const rec = e as unknown as { isDeleted?: boolean; isTransfer?: boolean };
+  return !rec.isDeleted && !rec.isTransfer;
+}
+
+function isEligibleIncome(i: Income): boolean {
+  const rec = i as unknown as { isDeleted?: boolean; isTransfer?: boolean };
+  return !rec.isDeleted && !rec.isTransfer;
+}
 
 export interface CategoryBreakdownItem {
   key: string;
@@ -65,10 +76,11 @@ export function calculateExpenseBreakdown(expenses: Expense[]): {
   total: number;
   byCategory: CategoryBreakdownItem[];
 } {
-  const total = expenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+  const eligible = expenses.filter(isEligibleExpense);
+  const total = sumAmounts(eligible.map((e) => Number(e.amount) || 0));
   const byCategory: CategoryBreakdownItem[] = EXPENSE_CATEGORIES.map((cat) => {
-    const matching = expenses.filter((e) => e.category === cat.value);
-    const amount = matching.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+    const matching = eligible.filter((e) => e.category === cat.value);
+    const amount = sumAmounts(matching.map((e) => Number(e.amount) || 0));
     return {
       key: cat.value,
       label: cat.label,
@@ -92,10 +104,11 @@ export function calculateIncomeBreakdown(incomes: Income[]): {
   total: number;
   bySource: CategoryBreakdownItem[];
 } {
-  const total = incomes.reduce((sum, i) => sum + (Number(i.amount) || 0), 0);
+  const eligible = incomes.filter(isEligibleIncome);
+  const total = sumAmounts(eligible.map((i) => Number(i.amount) || 0));
   const bySource: CategoryBreakdownItem[] = INCOME_SOURCES.map((src) => {
-    const matching = incomes.filter((i) => i.source === src.value);
-    const amount = matching.reduce((sum, i) => sum + (Number(i.amount) || 0), 0);
+    const matching = eligible.filter((i) => i.source === src.value);
+    const amount = sumAmounts(matching.map((i) => Number(i.amount) || 0));
     return {
       key: src.value,
       label: src.label,
@@ -118,10 +131,11 @@ export function calculateIncomeBreakdown(incomes: Income[]): {
 export function buildMonthlyCategorySpendMap(expenses: Expense[]): Map<string, number> {
   const map = new Map<string, number>();
   for (const exp of expenses) {
+    if (!isEligibleExpense(exp)) continue;
     const monthKey = getISTMonthKeyFromDate(exp.date);
     if (!monthKey) continue;
     const key = `${monthKey}__${exp.category}`;
-    map.set(key, (map.get(key) || 0) + (Number(exp.amount) || 0));
+    map.set(key, addAmounts(map.get(key) || 0, Number(exp.amount) || 0));
   }
   return map;
 }
@@ -150,9 +164,9 @@ export function calculateBudgetSummary(
 
   const rows: BudgetRowSummary[] = filteredBudgets.map((b) => {
     const catMeta = EXPENSE_CATEGORIES.find((c) => c.value === b.category);
-    const spent = spendMap.get(`${b.month}__${b.category}`) || 0;
-    const allocated = Number(b.limit) || 0;
-    const remaining = Math.max(0, allocated - spent);
+    const spent = roundAmount(spendMap.get(`${b.month}__${b.category}`) || 0);
+    const allocated = roundAmount(Number(b.limit) || 0);
+    const remaining = Math.max(0, subtractAmounts(allocated, spent));
     const utilizationPercent = allocated > 0 ? Math.round((spent / allocated) * 100) : 0;
 
     return {
@@ -170,9 +184,9 @@ export function calculateBudgetSummary(
     };
   });
 
-  const allocated = rows.reduce((sum, r) => sum + r.allocated, 0);
-  const utilized = rows.reduce((sum, r) => sum + r.spent, 0);
-  const remaining = Math.max(0, allocated - utilized);
+  const allocated = sumAmounts(rows.map((r) => r.allocated));
+  const utilized = sumAmounts(rows.map((r) => r.spent));
+  const remaining = Math.max(0, subtractAmounts(allocated, utilized));
   const utilizationPercent = allocated > 0 ? Math.round((utilized / allocated) * 100) : 0;
 
   return {
@@ -193,12 +207,14 @@ export function calculatePeriodFinancialSummary(
   budgets: Budget[],
   monthKeys?: string[]
 ): PeriodFinancialSummary {
-  const totalIncome = incomes.reduce((sum, i) => sum + (Number(i.amount) || 0), 0);
-  const totalExpenses = expenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
-  const netSavings = totalIncome - totalExpenses;
+  const eligibleExpenses = expenses.filter(isEligibleExpense);
+  const eligibleIncomes = incomes.filter(isEligibleIncome);
+  const totalIncome = sumAmounts(eligibleIncomes.map((i) => Number(i.amount) || 0));
+  const totalExpenses = sumAmounts(eligibleExpenses.map((e) => Number(e.amount) || 0));
+  const netSavings = subtractAmounts(totalIncome, totalExpenses);
   const savingsRate = totalIncome > 0 ? safePercent(netSavings, totalIncome, 1) : 0;
 
-  const budgetSummary = calculateBudgetSummary(budgets, expenses, monthKeys);
+  const budgetSummary = calculateBudgetSummary(budgets, eligibleExpenses, monthKeys);
 
   return {
     totalIncome,
@@ -226,23 +242,25 @@ export function buildMonthlyComparisonSeries(
   const expenseByMonth = new Map<string, number>();
 
   for (const inc of incomes) {
+    if (!isEligibleIncome(inc)) continue;
     const mk = getISTMonthKeyFromDate(inc.date);
     if (!mk) continue;
-    incomeByMonth.set(mk, (incomeByMonth.get(mk) || 0) + (Number(inc.amount) || 0));
+    incomeByMonth.set(mk, addAmounts(incomeByMonth.get(mk) || 0, Number(inc.amount) || 0));
   }
 
   for (const exp of expenses) {
+    if (!isEligibleExpense(exp)) continue;
     const mk = getISTMonthKeyFromDate(exp.date);
     if (!mk) continue;
-    expenseByMonth.set(mk, (expenseByMonth.get(mk) || 0) + (Number(exp.amount) || 0));
+    expenseByMonth.set(mk, addAmounts(expenseByMonth.get(mk) || 0, Number(exp.amount) || 0));
   }
 
   const budgetSummary = calculateBudgetSummary(budgets, expenses, monthKeys);
   const budgetAllocByMonth = new Map<string, number>();
   const budgetUtilByMonth = new Map<string, number>();
   for (const row of budgetSummary.rows) {
-    budgetAllocByMonth.set(row.month, (budgetAllocByMonth.get(row.month) || 0) + row.allocated);
-    budgetUtilByMonth.set(row.month, (budgetUtilByMonth.get(row.month) || 0) + row.spent);
+    budgetAllocByMonth.set(row.month, addAmounts(budgetAllocByMonth.get(row.month) || 0, row.allocated));
+    budgetUtilByMonth.set(row.month, addAmounts(budgetUtilByMonth.get(row.month) || 0, row.spent));
   }
 
   return monthKeys.map((mk) => {
@@ -260,7 +278,7 @@ export function buildMonthlyComparisonSeries(
       month: displayLabel,
       Income: inc,
       Expenses: exp,
-      Savings: inc - exp,
+      Savings: subtractAmounts(inc, exp),
       BudgetAllocated: budgetAllocByMonth.get(mk) || 0,
       BudgetUtilized: budgetUtilByMonth.get(mk) || 0,
     };

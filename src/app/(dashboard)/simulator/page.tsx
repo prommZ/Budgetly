@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useAuthStore } from "@/stores/auth-store";
 import { addDocument, deleteDocument, onSnapshotListener, orderBy, where } from "@/lib/firebase/firestore";
 import { useCurrentISTMonth } from "@/hooks/use-current-month";
-import { getISTLastNMonthsBounds } from "@/lib/date-utils";
+import { getISTLastNMonthsBounds, getISTMonthKeyFromDate } from "@/lib/date-utils";
 import { formatCurrency } from "@/lib/utils";
 import { roundAmount } from "@/lib/money";
 import { Expense, FinancialScenario, GullakGoal, Income } from "@/types";
@@ -86,10 +86,11 @@ export default function WhatIfSimulatorPage() {
   const actualBaseline = useMemo(() => {
     const months = Math.max(
       1,
-      new Set([...expenses, ...incomes].map((x) => {
-        const d = x.date?.toDate ? x.date.toDate() : new Date();
-        return `${d.getFullYear()}-${d.getMonth()}`;
-      })).size
+      new Set(
+        [...expenses, ...incomes]
+          .map((x) => getISTMonthKeyFromDate(x.date))
+          .filter((k): k is string => Boolean(k))
+      ).size
     );
     const avgInc = roundAmount(incomes.reduce((s, i) => s + (Number(i.amount) || 0), 0) / months);
     const avgExp = roundAmount(expenses.reduce((s, e) => s + (Number(e.amount) || 0), 0) / months);
